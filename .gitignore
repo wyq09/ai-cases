@@ -4,3 +4,4 @@ __pycache__/
 
 # raw screenshots from the ego-browser suite; the committed stills are the JPEGs made by test/shots-jpg.sh
 supercritical/shots/*.png
+tiangong-shenzhou24/shots/*.png

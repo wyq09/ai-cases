@@ -1,0 +1,14 @@
+{
+  "name": "tiangong-shenzhou24",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "神舟二十四号发射与对接天宫空间站 3D 仿真",
+  "scripts": {
+    "build": "python3 build.py"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.187.0"
+  }
+}
