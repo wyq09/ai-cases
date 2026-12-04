@@ -23,8 +23,8 @@ export function createStation(mat) {
     const big = moduleTexture({
       C: TAU * 2.1, L: 7.0, seed: 51, base: '#ecebe6', rings: 4, seams: 10,
       marks: [
-        { type: 'flag', u: 0.25, v: 0.74, w: 1.7 },
-        { type: 'text', text: '中国空间站', u: 0.25, v: 0.36, h: 0.92, color: '#b3261e', spacing: 1.14 },
+        { type: 'flag', u: 0.25, v: 0.76, w: 1.55 },
+        { type: 'text', text: '中国空间站', u: 0.25, v: 0.35, h: 0.70, color: '#b3261e', spacing: 1.14 },
         { type: 'text', text: '天和', u: 0.75, v: 0.5, h: 1.0, color: '#1b4f9c', spacing: 1.2 },
       ],
     });
@@ -127,16 +127,23 @@ export function createStation(mat) {
     g.add(tz);
   }
 
-  // ================= 太阳翼（对日定向） =================
+  // ================= 太阳翼（对日定向，按重复次数共享贴图） =================
   const wings = [];
+  const solarMats = new Map();
   const mkWing = (root, len, wid, axisSign, boom = true) => {
     const w = new THREE.Group();
     w.position.set(...root);
-    const t = solarTex.clone();
-    t.needsUpdate = true;
-    t.repeat.set(1, Math.max(1, Math.round(len / wid)));
-    const sm = mat.solar.clone();
-    sm.map = t;
+    const repY = Math.max(1, Math.round(len / wid));
+    let sm = solarMats.get(repY);
+    if (!sm) {
+      const t = solarTex.clone();
+      t.needsUpdate = true;
+      t.repeat.set(1, repY);
+      sm = mat.solar.clone();
+      sm.map = t;
+      sm.emissiveMap = t;
+      solarMats.set(repY, sm);
+    }
     const pg = new THREE.BoxGeometry(wid, 0.05, len);
     pg.translate(0, 0, axisSign * (len / 2 + 0.25));
     const m = new THREE.Mesh(pg, [mat.frame, mat.frame, sm, mat.kapton, mat.frame, mat.frame]);
@@ -189,11 +196,13 @@ export function createStation(mat) {
 
   // ================= 灯光 =================
   const lights = [];
+  const strobeWhite = mat.lightWhite.clone();
+  const strobeAmber = mat.lightAmber.clone();
   const addLight = (p, m, r = 0.09) => { const s = new THREE.Mesh(sphere(r, ...p, 8), m); g.add(s); lights.push(s); return s; };
-  addLight([PORT_BODY[0], 1.75, 0.9], mat.lightWhite);
+  addLight([PORT_BODY[0], 1.75, 0.9], strobeWhite);
   addLight([PORT_BODY[0], 0, 17.2], mat.lightGreen);
   addLight([PORT_BODY[0], 0, -17.2], mat.lightRed);
-  addLight([0.6, 0, 0], mat.lightAmber);
+  addLight([0.6, 0, 0], strobeAmber);
   addLight([PORT_BODY[0], -1.62, 0.75], mat.lightGreen, 0.05);
   addLight([PORT_BODY[0], -1.62, -0.75], mat.lightRed, 0.05);
 
@@ -205,6 +214,14 @@ export function createStation(mat) {
     setPortRing(ext) { portRing.position.y = PORT_BODY[1] - ext; },
     setHatch(f) { hatch.rotation.z = -f * 1.75; },
     setGlow(f) { mat.hatchGlow.opacity = f; },
+    update(time) {
+      const wPulse = Math.pow(0.5 + 0.5 * Math.sin(time * 3.1), 10.0);
+      const aPulse = Math.pow(0.5 + 0.5 * Math.sin(time * 3.1 + 1.6), 8.0);
+      const wk = 0.28 + 0.72 * wPulse;
+      const ak = 0.25 + 0.75 * aPulse;
+      strobeWhite.color.setRGB(6.0 * wk, 6.0 * wk, 6.5 * wk);
+      strobeAmber.color.setRGB(7.0 * ak, 4.0 * ak, 0.8 * ak);
+    },
     // 太阳方向（本体坐标）→ 太阳翼绕长轴（Z）对日定向
     updateWings(sunBody) {
       const ang = Math.atan2(-sunBody.x, sunBody.y);

@@ -1,4 +1,4 @@
-// 特效：发动机尾焰、粒子（烟雾/蒸汽/火花）、镜头光晕
+// 特效：发动机尾焰、RCS 冷气姿控喷流、零 GC 粒子系统、镜头光晕
 import * as THREE from 'three';
 import { flareTexture, puffTexture } from './textures.js';
 
@@ -13,13 +13,19 @@ float vnoise(vec3 p){
 float fbm(vec3 p){ return vnoise(p) * 0.55 + vnoise(p * 2.1) * 0.3 + vnoise(p * 4.3) * 0.15; }
 `;
 
-// ---------------- 尾焰 ----------------
-// 双层锥体：外层为膨胀的半透明包络，内层为高温亮芯；沿轴向观察时补一个亮盘，避免「空心暗圆」
+// ---------------- 主发动机尾焰 ----------------
+// 双层锥体：按 uv.y 渐进径向膨胀（uv.y=0 始终锁死喷口内径，彻底杜绝高空尾焰脱壳外罩）；
+// 低空呈马赫环炽焰，高空/真空演变为青紫-琥珀电离水母羽流
 const PLUME_VERT = /* glsl */ `
+uniform float uExpand;
 varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying vec3 vW; varying vec3 vAxis; varying float vDist;
 void main(){
   vUv = uv;
-  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vec3 p = position;
+  float axial = pow(clamp(uv.y, 0.0, 1.0), 0.58);
+  p.yz *= 1.0 + uExpand * 2.55 * axial;
+  p.x *= 1.0 + uExpand * 1.1;
+  vec4 wp = modelMatrix * vec4(p, 1.0);
   vW = wp.xyz;
   vAxis = normalize(mat3(modelMatrix) * vec3(-1.0, 0.0, 0.0));
   vec4 mv = viewMatrix * wp;
@@ -34,22 +40,26 @@ uniform vec3 uColA, uColB, uGroundP, uGroundN;
 varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying vec3 vW; varying vec3 vAxis; varying float vDist;
 ${NOISE}
 void main(){
-  // 尾焰不穿过地面（打到导流槽后由烟尘粒子接管）
   if (dot(vW - uGroundP, uGroundN) < 0.0) discard;
   float t = vUv.y;
-  float n = fbm(vec3(vUv.x * 12.0, t * 8.0 - uTime * 13.0, uTime * 1.7));
-  float n2 = fbm(vec3(vUv.x * 26.0 + 3.0, t * 20.0 - uTime * 24.0, 1.7));
-  // 真空膨胀后尾焰更快耗散
-  float fade = pow(max(1.0 - t, 0.0), 1.25 + 1.3 * uExpand);
-  float diamonds = 1.0 + 0.6 * (1.0 - uExpand) * sin(t * 44.0 - uTime * 5.0) * exp(-t * 3.2);
-  float edge = 0.3 + 0.7 * pow(abs(dot(normalize(vN), normalize(vV))), 1.5);
-  // 从喷口后方顺着喷流看进去：给一个亮芯
+  float n = fbm(vec3(vUv.x * 10.0, t * 7.5 - uTime * 14.0, uTime * 1.8));
+  float n2 = fbm(vec3(vUv.x * 24.0 + 3.0, t * 18.0 - uTime * 26.0, 1.7));
+  float streak = fbm(vec3(vUv.x * 32.0, t * 3.0 - uTime * 9.0, 4.2));
+  float fade = pow(max(1.0 - t, 0.0), 1.35 + 1.25 * uExpand);
+  // 低空清晰马赫环，高空平滑消融为电离羽流波纹
+  float mach = 1.0 + 0.72 * (1.0 - uExpand) * max(sin(t * 46.0 - uTime * 6.0), -0.35) * exp(-t * 2.8);
+  // 柔和体积边缘，消除生硬几何轮廓
+  float edge = pow(abs(dot(normalize(vN), normalize(vV))), 2.0);
+  // 沿喷流方向看入喷口时的亮芯补偿
   float into = max(-dot(normalize(vW - cameraPosition), normalize(vAxis)), 0.0);
-  float core = pow(into, 6.0);
-  // 相机钻进尾焰时淡出，避免整屏发白
-  float nearFade = smoothstep(1.5, 16.0, vDist);
-  float a = fade * (0.5 + 0.85 * n) * diamonds * (edge + 0.9 * core) * uPower * nearFade;
-  vec3 col = mix(uColA, uColB, pow(fade, 2.0) * (0.55 + 0.45 * n2));
+  float core = pow(into, 5.5);
+  float nearFade = smoothstep(1.8, 16.0, vDist);
+  float texK = mix(0.48 + 0.85 * n, 0.55 + 0.75 * streak, uExpand * 0.65);
+  float a = fade * texK * mach * (edge + 0.92 * core) * uPower * nearFade;
+  vec3 baseCol = mix(uColA, uColB, pow(fade, 1.8) * (0.55 + 0.45 * n2));
+  // 高空/真空电离羽流外缘：蓝紫至洋红电离晕
+  vec3 vacFringe = mix(vec3(0.42, 0.62, 1.0), vec3(0.82, 0.44, 0.96), smoothstep(0.25, 0.85, t));
+  vec3 col = mix(baseCol, vacFringe, uExpand * smoothstep(0.08, 0.68, t) * (1.0 - 0.55 * edge));
   gl_FragColor = vec4(col * a * uIntensity, 1.0);
 }`;
 
@@ -92,22 +102,61 @@ export function createPlume({ length = 30, r0 = 1.0, r1 = 2.4, colA = [1.0, 0.42
   }
   return {
     mesh: group, uniforms: outer.uniforms,
-    // power: 推力 0..1；expand: 0（海平面）→ 1（真空）
     set(power, expand, time) {
       for (const l of layers) {
         l.uniforms.uPower.value = power;
         l.uniforms.uExpand.value = expand;
         l.uniforms.uTime.value = time;
-        l.uniforms.uIntensity.value = l.intensity * (1 - 0.62 * expand);
+        l.uniforms.uIntensity.value = l.intensity * (1 - 0.58 * expand);
       }
       group.visible = power > 0.01;
-      group.scale.set(1 + expand * 1.25, 1 + expand * 2.4, 1 + expand * 2.4);
     },
     setGround(p, n) { for (const l of layers) { l.uniforms.uGroundP.value.copy(p); l.uniforms.uGroundN.value.copy(n); } },
   };
 }
 
-// ---------------- 粒子 ----------------
+// ---------------- RCS 冷气姿控微脉冲喷流 ----------------
+const RCS_VERT = /* glsl */ `
+varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+void main(){
+  vUv = uv;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vN = normalize(normalMatrix * normal);
+  vV = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}`;
+const RCS_FRAG = /* glsl */ `
+uniform float uPower, uTime;
+varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+void main(){
+  float fade = pow(max(1.0 - vUv.y, 0.0), 1.85);
+  float edge = pow(abs(dot(normalize(vN), normalize(vV))), 1.7);
+  float flicker = 0.85 + 0.15 * sin(uTime * 68.0 + vUv.y * 12.0);
+  vec3 col = mix(vec3(0.55, 0.82, 1.0), vec3(1.0, 1.0, 1.0), fade * 0.8);
+  gl_FragColor = vec4(col * fade * edge * flicker * uPower * 1.35, 1.0);
+}`;
+
+export function createRcsJet({ length = 1.65, r0 = 0.035, r1 = 0.34 } = {}) {
+  const pts = [];
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    pts.push(new THREE.Vector2(r0 + (r1 - r0) * Math.pow(t, 0.72), t * length));
+  }
+  const geo = new THREE.LatheGeometry(pts, 14);
+  geo.translate(0, 0.02, 0);
+  const uniforms = { uPower: { value: 0 }, uTime: { value: 0 } };
+  const mat = new THREE.ShaderMaterial({
+    uniforms, vertexShader: RCS_VERT, fragmentShader: RCS_FRAG,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, transparent: true,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 6;
+  mesh.visible = false;
+  return { mesh, uniforms };
+}
+
+// ---------------- 粒子（零 GC 256 桶计数排序） ----------------
 const P_VERT = /* glsl */ `
 attribute vec3 aPos;
 attribute vec4 aData; // size, rot, alpha, heat
@@ -136,8 +185,10 @@ void main(){
   gl_FragColor = vec4(col * a, a * (1.0 - vAH.y * 0.9));
 }`;
 
+const SORT_BINS = 256;
+
 export class Particles {
-  constructor(max = 4000) {
+  constructor(max = 3000) {
     this.max = max;
     this.count = 0;
     const f = (n) => new Float32Array(max * n);
@@ -161,7 +212,7 @@ export class Particles {
     this.uniforms = {
       uTex: { value: puffTexture() },
       uSmoke: { value: new THREE.Color(0.92, 0.9, 0.88) },
-      uFire: { value: new THREE.Color(3.2, 1.5, 0.45) },
+      uFire: { value: new THREE.Color(3.4, 1.45, 0.42) },
       uLight: { value: 1 },
     };
     const mat = new THREE.ShaderMaterial({
@@ -174,8 +225,10 @@ export class Particles {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 6;
     this.geo = geo;
-    this.order = new Uint32Array(max);
     this.depth = new Float32Array(max);
+    this.sorted = new Uint32Array(max);
+    this.binOf = new Uint16Array(max);
+    this.bins = new Uint32Array(SORT_BINS);
   }
   emit(o) {
     if (this.count >= this.max) return;
@@ -212,17 +265,39 @@ export class Particles {
       i++;
     }
     this.count = n;
-    // 按视深排序（远 → 近）
-    const order = this.order, depth = this.depth;
+    if (n === 0) { this.geo.instanceCount = 0; return; }
+
+    // 零 GC 256 桶计数排序（远 → 近）
+    const depth = this.depth, sorted = this.sorted, binOf = this.binOf, bins = this.bins;
+    let dMin = Infinity, dMax = -Infinity;
+    const cx = camPos.x, cy = camPos.y, cz = camPos.z;
+    const dx = camDir.x, dy = camDir.y, dz = camDir.z;
     for (let i = 0; i < n; i++) {
-      order[i] = i;
-      depth[i] = (pos[i * 3] - camPos.x) * camDir.x + (pos[i * 3 + 1] - camPos.y) * camDir.y + (pos[i * 3 + 2] - camPos.z) * camDir.z;
+      const d = (pos[i * 3] - cx) * dx + (pos[i * 3 + 1] - cy) * dy + (pos[i * 3 + 2] - cz) * dz;
+      depth[i] = d;
+      if (d < dMin) dMin = d;
+      if (d > dMax) dMax = d;
     }
-    const idx = Array.prototype.slice.call(order.subarray(0, n));
-    idx.sort((a, b) => depth[b] - depth[a]);
+    const span = dMax - dMin;
+    if (n <= 1 || span < 1e-4) {
+      for (let i = 0; i < n; i++) sorted[i] = i;
+    } else {
+      bins.fill(0);
+      const scale = (SORT_BINS - 1) / span;
+      for (let i = 0; i < n; i++) {
+        let b = (SORT_BINS - 1) - (((depth[i] - dMin) * scale) | 0);
+        if (b < 0) b = 0; else if (b >= SORT_BINS) b = SORT_BINS - 1;
+        binOf[i] = b;
+        bins[b]++;
+      }
+      let off = 0;
+      for (let b = 0; b < SORT_BINS; b++) { const c = bins[b]; bins[b] = off; off += c; }
+      for (let i = 0; i < n; i++) sorted[bins[binOf[i]]++] = i;
+    }
+
     const ap = this.aPos.array, ad = this.aData.array;
     for (let j = 0; j < n; j++) {
-      const i = idx[j];
+      const i = sorted[j];
       const t = age[i] / life[i];
       ap[j * 3] = pos[i * 3]; ap[j * 3 + 1] = pos[i * 3 + 1]; ap[j * 3 + 2] = pos[i * 3 + 2];
       const size = this.s0[i] + (this.s1[i] - this.s0[i]) * Math.pow(t, 0.55);
@@ -256,8 +331,8 @@ export function createLensFlare() {
     return m;
   };
   const items = [
-    mk(texGlow, 0.55, new THREE.Color(1.0, 0.92, 0.8), 1),
-    mk(texStreak, 1.5, new THREE.Color(0.9, 0.85, 0.75), 1),
+    mk(texGlow, 0.52, new THREE.Color(1.0, 0.92, 0.8), 1),
+    mk(texStreak, 1.45, new THREE.Color(0.9, 0.85, 0.75), 1),
     mk(texRing, 0.22, new THREE.Color(0.35, 0.5, 0.9), 0.62),
     mk(texHex, 0.1, new THREE.Color(0.9, 0.6, 0.3), 0.36),
     mk(texDot, 0.05, new THREE.Color(0.5, 0.8, 0.6), 0.16),
@@ -267,17 +342,15 @@ export function createLensFlare() {
   ];
   return {
     scene, cam,
-    // sunNdc: 太阳在屏幕上的 NDC 坐标；vis: 0..1 可见度
     update(sunNdc, vis) {
-      const aspect = window.innerWidth / window.innerHeight;
+      const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
       for (const m of items) {
         const { size, k } = m.userData;
         m.visible = vis > 0.01;
-        const x = sunNdc.x * k, y = sunNdc.y * k;
-        m.position.set(x, y, 0);
-        m.scale.set(size * (m.userData.along ? 1 : 1), size, 1);
+        m.position.set(sunNdc.x * k, sunNdc.y * k, 0);
         if (m.material.map === texStreak) m.scale.set(size * aspect * 0.5, size * 0.35, 1);
-        m.material.opacity = vis * (k === 1 ? 0.9 : 0.55);
+        else m.scale.set(size / Math.max(aspect, 0.65), size, 1);
+        m.material.opacity = vis * (k === 1 ? 0.88 : 0.52);
       }
     },
   };

@@ -2,51 +2,98 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
 <title>神舟二十四号 · 天宫空间站交会对接 3D 仿真</title>
 <style>
 :root {
   --cy: #7fe3ff; --cy2: #3aa8d8; --am: #ffc46b; --red: #ff6b5e; --gr: #7dffb0;
-  --panel: rgba(6, 14, 26, 0.62); --line: rgba(127, 227, 255, 0.22); --txt: #d8ecf7; --dim: #7f9bb0;
+  --panel: rgba(6, 13, 25, 0.82); --line: rgba(127, 227, 255, 0.24); --txt: #d8ecf7; --dim: #86a3b8;
   --font: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
 }
-* { box-sizing: border-box; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: var(--txt); font-family: var(--font); -webkit-font-smoothing: antialiased; }
 canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 #hud { position: fixed; inset: 0; pointer-events: none; user-select: none; }
 #hud::after { content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: repeating-linear-gradient(0deg, rgba(255,255,255,0.012) 0 1px, transparent 1px 3px); mix-blend-mode: overlay; }
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(10px) saturate(1.2);
-  -webkit-backdrop-filter: blur(10px) saturate(1.2); box-shadow: 0 8px 30px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.05); }
+  background: repeating-linear-gradient(0deg, rgba(255,255,255,0.01) 0 1px, transparent 1px 3px); mix-blend-mode: overlay; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.45), inset 0 1px 0 rgba(127,227,255,0.09); }
 
-/* 顶栏 */
-#topbar { position: absolute; top: 14px; left: 16px; right: 16px; display: flex; align-items: flex-start; gap: 14px; }
-#brand { padding: 10px 16px 11px; min-width: 230px; }
-#brand .t { font-size: 20px; font-weight: 700; letter-spacing: 3px; color: #fff; }
+/* 顶部组合栏（消除顶栏与进度条重叠） */
+#top-stack {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: max(16px, env(safe-area-inset-left));
+  right: max(16px, env(safe-area-inset-right));
+  display: flex; flex-direction: column; gap: 8px;
+  pointer-events: none; z-index: 8;
+}
+#topbar { display: flex; align-items: stretch; justify-content: space-between; gap: 14px; }
+#brand { padding: 10px 16px 10px; min-width: 230px; }
+#brand .t { font-size: 20px; font-weight: 700; letter-spacing: 3px; color: #fff; line-height: 1.15; }
 #brand .s { font-size: 11.5px; color: var(--dim); letter-spacing: 1.5px; margin-top: 3px; }
 #brand .bar { height: 2px; margin-top: 8px; background: linear-gradient(90deg, var(--red), var(--am) 40%, var(--cy)); border-radius: 2px; }
-#clockbox { padding: 8px 22px 9px; text-align: center; margin: 0 auto; }
+#clockbox { padding: 8px 24px; text-align: center; margin: 0 auto; display: flex; flex-direction: column; justify-content: center; }
 #clockbox .l { font-size: 10.5px; color: var(--dim); letter-spacing: 3px; }
-#clock { font-family: var(--mono); font-size: 30px; font-weight: 600; letter-spacing: 2px; color: #fff; text-shadow: 0 0 18px rgba(127,227,255,0.55); }
-#phasebox { padding: 10px 16px; min-width: 200px; text-align: right; }
+#clock { font-family: var(--mono); font-size: 30px; font-weight: 600; letter-spacing: 2px; color: #fff; text-shadow: 0 0 18px rgba(127,227,255,0.55); line-height: 1.15; }
+#phasebox { padding: 10px 16px; min-width: 200px; text-align: right; display: flex; flex-direction: column; justify-content: center; }
 #phasebox .l { font-size: 10.5px; color: var(--dim); letter-spacing: 3px; }
-#phase { font-size: 19px; font-weight: 700; color: var(--am); letter-spacing: 2px; }
+#phase { font-size: 19px; font-weight: 700; color: var(--am); letter-spacing: 2px; line-height: 1.2; }
 #phase-en { font-size: 10.5px; color: var(--dim); letter-spacing: 1px; margin-top: 2px; font-family: var(--mono); }
 
-/* 时间线 */
-#timeline { position: absolute; top: 86px; left: 16px; right: 16px; height: 40px; padding: 0 14px; display: flex; align-items: center; gap: 0; overflow: hidden; }
-#timeline .track { position: relative; flex: 1; height: 2px; background: rgba(127,227,255,0.18); }
-#timeline .fill { position: absolute; left: 0; top: 0; height: 100%; background: linear-gradient(90deg, var(--cy2), var(--cy)); box-shadow: 0 0 10px var(--cy); }
-#timeline .step { position: absolute; top: -5px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; }
-#timeline .step i { width: 10px; height: 10px; border-radius: 50%; background: #0b1826; border: 2px solid rgba(127,227,255,0.35); display: block; transition: all .3s; }
-#timeline .step span { font-size: 10px; color: var(--dim); white-space: nowrap; letter-spacing: 0.5px; transform: translateY(3px); }
+/* 桌面端时间线：高度充足 + overflow visible + 进度条与节点圆心像素级对齐 */
+#timeline {
+  height: 54px; padding: 15px 26px 0;
+  display: flex; flex-direction: column; justify-content: flex-start;
+  overflow: visible; pointer-events: auto; position: relative;
+}
+#timeline .track { position: relative; width: 100%; height: 2px; background: rgba(127,227,255,0.20); border-radius: 2px; cursor: pointer; }
+#timeline .fill { position: absolute; left: 0; top: 0; height: 100%; width: 0%; background: linear-gradient(90deg, var(--cy2), var(--cy)); box-shadow: 0 0 10px var(--cy); border-radius: 2px; pointer-events: none; }
+#timeline .step {
+  position: absolute; top: 1px; transform: translate(-50%, -5px);
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
+  cursor: pointer; padding: 0 3px 4px;
+}
+#timeline .step i {
+  width: 10px; height: 10px; border-radius: 50%; background: #0a1624;
+  border: 2px solid rgba(127,227,255,0.42); display: block; transition: transform .25s, border-color .25s, background .25s;
+}
+#timeline .step span { font-size: 10px; line-height: 12px; color: var(--dim); white-space: nowrap; letter-spacing: 0.4px; }
+#timeline .step:hover i { border-color: #fff; transform: scale(1.2); }
+#timeline .step:hover span { color: #fff; }
 #timeline .step.done i { background: var(--cy2); border-color: var(--cy); }
-#timeline .step.on i { background: var(--am); border-color: #fff; box-shadow: 0 0 14px var(--am); transform: scale(1.35); }
+#timeline .step.on i { background: var(--am); border-color: #fff; box-shadow: 0 0 12px var(--am); transform: scale(1.32); }
 #timeline .step.on span { color: #fff; font-weight: 700; }
 
-/* 遥测 */
-#telemetry { position: absolute; left: 16px; top: 140px; width: 236px; padding: 12px 14px 10px; }
+/* 移动端精简进度条 & 迷你遥测（桌面端隐藏） */
+#tl-mobile {
+  display: none; pointer-events: auto;
+  padding: 6px 10px; flex-direction: column; gap: 5px;
+}
+#tl-mob-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--txt); }
+#tl-mob-title { font-weight: 600; color: var(--am); }
+#tl-mob-count { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+#tl-mob-track { position: relative; height: 14px; display: flex; align-items: center; cursor: pointer; touch-action: none; }
+#tl-mob-rail { position: relative; width: 100%; height: 4px; background: rgba(127,227,255,0.18); border-radius: 4px; }
+#tl-mob-fill { position: absolute; left: 0; top: 0; height: 100%; width: 0%; background: linear-gradient(90deg, var(--cy2), var(--cy)); border-radius: 4px; }
+#tl-mob-thumb { position: absolute; top: 50%; left: 0%; width: 11px; height: 11px; border-radius: 50%; background: var(--am); border: 2px solid #fff; transform: translate(-50%, -50%); box-shadow: 0 0 10px var(--am); }
+#tl-mob-ticks { position: absolute; inset: 0; pointer-events: none; }
+#tl-mob-ticks i { position: absolute; top: 50%; width: 2px; height: 6px; background: rgba(127,227,255,0.38); transform: translate(-50%, -50%); border-radius: 1px; }
+
+#mini-tele {
+  display: none; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 10px; pointer-events: none;
+}
+.mt-item { display: flex; align-items: baseline; gap: 4px; flex: 1; justify-content: center; }
+.mt-item span { font-size: 10px; color: var(--dim); }
+.mt-item b { font-family: var(--mono); font-size: 13px; color: #fff; font-weight: 600; }
+.mt-item i { font-style: normal; font-size: 9.5px; color: var(--dim); font-family: var(--mono); }
+
+/* 遥测、地面轨迹与事件面板（桌面固定两侧，手机复用为抽屉） */
+#panels-wrap { display: contents; }
+#drawer-tabs { display: none; }
+#telemetry { position: fixed; left: 16px; top: 158px; width: 236px; padding: 12px 14px 10px; z-index: 6; }
 #telemetry h4, #mapbox h4, #logbox h4 { margin: 0 0 8px; font-size: 11px; letter-spacing: 3px; color: var(--cy); font-weight: 600; display: flex; align-items: center; gap: 6px; }
 #telemetry h4::before, #mapbox h4::before, #logbox h4::before { content: ""; width: 6px; height: 6px; background: var(--cy); box-shadow: 0 0 8px var(--cy); border-radius: 1px; }
 .trow { display: flex; align-items: baseline; justify-content: space-between; padding: 3.5px 0; border-bottom: 1px dashed rgba(127,227,255,0.09); }
@@ -58,40 +105,55 @@ canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block
 #gbar { height: 5px; background: rgba(127,227,255,0.12); border-radius: 3px; margin: 6px 0 2px; overflow: hidden; }
 #gbar div { height: 100%; width: 0%; background: linear-gradient(90deg, var(--gr), var(--am) 60%, var(--red)); border-radius: 3px; }
 
-/* 地图与日志 */
-#rightcol { position: absolute; right: 16px; top: 140px; width: 380px; display: flex; flex-direction: column; gap: 10px; }
+#rightcol { position: fixed; right: 16px; top: 158px; width: 380px; display: flex; flex-direction: column; gap: 10px; z-index: 6; }
 #mapbox { padding: 10px 12px 12px; }
-#map { width: 100%; height: 178px; display: block; border-radius: 6px; border: 1px solid rgba(127,227,255,0.18); background: #06101c; }
-#maplegend { display: flex; gap: 12px; margin-top: 7px; font-size: 10.5px; color: var(--dim); }
+#map { width: 100%; height: 178px; display: block; border-radius: 6px; border: 1px solid rgba(127,227,255,0.22); background: #06101c; }
+#maplegend { display: flex; gap: 12px; margin-top: 7px; font-size: 10.5px; color: var(--dim); flex-wrap: wrap; }
 #maplegend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
 #logbox { padding: 10px 12px 8px; }
-#log { height: 132px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 3px; }
-#log div { font-size: 11.5px; color: #b9d2e2; display: flex; gap: 8px; opacity: 0.45; transition: opacity .4s; }
+#log { height: 132px; overflow-y: auto; display: flex; flex-direction: column; justify-content: flex-end; gap: 3px; scrollbar-width: thin; }
+#log div { font-size: 11.5px; color: #b9d2e2; display: flex; gap: 8px; opacity: 0.48; transition: opacity .35s; }
 #log div:nth-last-child(-n+3) { opacity: 1; }
 #log div:last-child { color: #fff; }
 #log div time { font-family: var(--mono); color: var(--cy); flex: none; }
 #log div.sep time { color: var(--am); } #log div.fire time { color: var(--red); } #log div.dock time { color: var(--gr); }
 
 /* 控制条 */
-#controls { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 8px; padding: 8px 10px; pointer-events: auto; align-items: center; flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 32px); }
+#controls {
+  position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+  display: flex; gap: 8px; padding: 8px 10px; pointer-events: auto; align-items: center;
+  flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 32px); z-index: 10;
+}
+#controls .act-row { display: contents; }
 #controls .grp { display: flex; gap: 4px; align-items: center; padding: 0 6px; border-right: 1px solid rgba(127,227,255,0.15); }
 #controls .grp:last-child { border-right: 0; }
-#controls .gl { font-size: 10px; color: var(--dim); letter-spacing: 1px; margin-right: 3px; }
-button.b { font-family: var(--font); font-size: 12px; color: var(--txt); background: rgba(127,227,255,0.07); border: 1px solid rgba(127,227,255,0.22);
-  border-radius: 6px; padding: 5px 9px; cursor: pointer; transition: all .15s; letter-spacing: 0.5px; white-space: nowrap; }
+#controls .gl { font-size: 10px; color: var(--dim); letter-spacing: 1px; margin-right: 3px; white-space: nowrap; }
+button.b {
+  font-family: var(--font); font-size: 12px; color: var(--txt);
+  background: rgba(127,227,255,0.08); border: 1px solid rgba(127,227,255,0.22);
+  border-radius: 6px; padding: 5px 9px; cursor: pointer; transition: all .15s; letter-spacing: 0.4px; white-space: nowrap;
+}
 button.b:hover { background: rgba(127,227,255,0.18); border-color: var(--cy); color: #fff; }
 button.b.on { background: rgba(127,227,255,0.26); border-color: var(--cy); color: #fff; box-shadow: 0 0 12px rgba(127,227,255,0.35); }
-button.b.pri { background: rgba(255,196,107,0.2); border-color: var(--am); color: #fff; }
-button.b.pri:hover { background: rgba(255,196,107,0.35); }
+button.b.pri { background: rgba(255,196,107,0.22); border-color: var(--am); color: #fff; }
+button.b.pri:hover { background: rgba(255,196,107,0.36); }
+#btn-data, #btn-speed-cycle { display: none; }
+
+/* 隐藏 HUD 后的悬浮恢复按钮 */
+#hud-restore {
+  position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom));
+  z-index: 18; display: none; pointer-events: auto; padding: 7px 13px;
+}
+#hud-restore.show { display: inline-flex; align-items: center; gap: 6px; }
 
 /* 阶段横幅 */
-#banner { position: absolute; left: 50%; top: 27%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; opacity: 0; transition: opacity .45s, transform .45s; }
+#banner { position: absolute; left: 50%; top: 29%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; opacity: 0; transition: opacity .45s, transform .45s; z-index: 7; width: 90vw; }
 #banner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-#banner .bt { font-size: 44px; font-weight: 800; letter-spacing: 10px; color: #fff; text-shadow: 0 0 30px rgba(127,227,255,0.8), 0 2px 0 rgba(0,0,0,0.5); }
-#banner .bs { font-size: 13px; letter-spacing: 5px; color: var(--am); margin-top: 8px; font-family: var(--mono); }
-#banner .bl { height: 2px; width: 320px; margin: 10px auto 0; background: linear-gradient(90deg, transparent, var(--cy), transparent); }
+#banner .bt { font-size: clamp(24px, 4.5vw, 44px); font-weight: 800; letter-spacing: clamp(3px, 1vw, 10px); color: #fff; text-shadow: 0 0 30px rgba(127,227,255,0.8), 0 2px 0 rgba(0,0,0,0.5); }
+#banner .bs { font-size: clamp(11px, 1.5vw, 13px); letter-spacing: clamp(2px, 0.5vw, 5px); color: var(--am); margin-top: 8px; font-family: var(--mono); }
+#banner .bl { height: 2px; width: min(320px, 68vw); margin: 10px auto 0; background: linear-gradient(90deg, transparent, var(--cy), transparent); }
 
-/* 标记 */
+/* 空间标记 */
 #labels { position: absolute; inset: 0; overflow: hidden; }
 .lab { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); font-size: 11px; color: #fff; white-space: nowrap; pointer-events: none; will-change: transform; }
 .lab .ret { width: 22px; height: 22px; border: 1.5px solid var(--cy); border-radius: 50%; margin: 0 auto; position: relative; box-shadow: 0 0 10px rgba(127,227,255,0.6); }
@@ -106,34 +168,137 @@ button.b.pri:hover { background: rgba(255,196,107,0.35); }
 /* 对接相机 HUD */
 #dockhud { position: absolute; inset: 0; display: none; }
 #dockhud.on { display: block; }
-#dockhud .cross { position: absolute; left: 50%; top: 50%; width: 240px; height: 240px; transform: translate(-50%, -50%); border: 1px solid rgba(127,227,255,0.35); border-radius: 50%; }
+#dockhud .cross { position: absolute; left: 50%; top: 50%; width: min(56vw, 48vh, 240px); height: min(56vw, 48vh, 240px); transform: translate(-50%, -50%); border: 1px solid rgba(127,227,255,0.35); border-radius: 50%; }
 #dockhud .cross::before, #dockhud .cross::after { content: ""; position: absolute; background: rgba(127,227,255,0.5); }
-#dockhud .cross::before { left: 50%; top: -30px; bottom: -30px; width: 1px; }
-#dockhud .cross::after { top: 50%; left: -30px; right: -30px; height: 1px; }
-#dockhud .ring2 { position: absolute; left: 50%; top: 50%; width: 90px; height: 90px; transform: translate(-50%, -50%); border: 1px dashed rgba(255,196,107,0.7); border-radius: 50%; }
+#dockhud .cross::before { left: 50%; top: -26px; bottom: -26px; width: 1px; }
+#dockhud .cross::after { top: 50%; left: -26px; right: -26px; height: 1px; }
+#dockhud .ring2 { position: absolute; left: 50%; top: 50%; width: min(21vw, 18vh, 90px); height: min(21vw, 18vh, 90px); transform: translate(-50%, -50%); border: 1px dashed rgba(255,196,107,0.7); border-radius: 50%; }
 #dockhud .dot { position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px; border-radius: 50%; background: var(--am); box-shadow: 0 0 12px var(--am); }
-#dockhud .info { position: absolute; left: 50%; top: calc(50% + 150px); transform: translateX(-50%); display: flex; gap: 18px; font-family: var(--mono); font-size: 13px; color: #fff; text-shadow: 0 0 6px #000; }
+#dockhud .info { position: absolute; left: 50%; top: calc(50% + min(31vw, 27vh, 148px)); transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; width: min(92vw, 540px); gap: 6px 16px; font-family: var(--mono); font-size: 12.5px; color: #fff; text-shadow: 0 0 6px #000; }
 #dockhud .info span b { color: var(--am); font-weight: 600; }
-#dockhud .ttl { position: absolute; left: 50%; top: calc(50% - 190px); transform: translateX(-50%); font-size: 12px; letter-spacing: 4px; color: var(--cy); text-shadow: 0 0 6px #000; }
-#locks { position: absolute; left: 50%; top: calc(50% + 190px); transform: translateX(-50%); display: none; gap: 5px; }
+#dockhud .ttl { position: absolute; left: 50%; top: calc(50% - min(34vw, 30vh, 182px)); transform: translateX(-50%); font-size: 11.5px; letter-spacing: 3px; color: var(--cy); text-shadow: 0 0 6px #000; white-space: nowrap; }
+#locks { position: absolute; left: 50%; top: calc(50% + min(39vw, 35vh, 190px)); transform: translateX(-50%); display: none; gap: 5px; }
 #locks.on { display: flex; }
-#locks i { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid rgba(127,227,255,0.5); display: block; transition: all .2s; }
+#locks i { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid rgba(127,227,255,0.5); display: block; transition: all .2s; }
 #locks i.on { background: var(--gr); border-color: var(--gr); box-shadow: 0 0 10px var(--gr); }
 
 /* 开始界面 */
-#start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(4,10,20,0.55), rgba(0,0,0,0.86)); z-index: 20; transition: opacity .6s; }
+#start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(4,10,20,0.52), rgba(0,0,0,0.88)); z-index: 20; transition: opacity .5s; padding: 16px; }
 #start.hide { opacity: 0; pointer-events: none; }
-#start .card { text-align: center; padding: 34px 44px 30px; max-width: 620px; }
-#start h1 { margin: 0; font-size: 46px; letter-spacing: 12px; font-weight: 800; color: #fff; text-shadow: 0 0 34px rgba(127,227,255,0.55); }
-#start h2 { margin: 10px 0 0; font-size: 15px; letter-spacing: 6px; color: var(--am); font-weight: 500; }
-#start p { margin: 20px 0 0; font-size: 13px; line-height: 1.9; color: #a9c4d6; }
-#start .keys { margin-top: 16px; font-size: 12px; color: var(--dim); letter-spacing: 1px; }
-#start button { margin-top: 24px; font-size: 17px; letter-spacing: 6px; padding: 12px 40px; }
-#loading { margin-top: 18px; font-size: 12px; color: var(--cy); letter-spacing: 2px; font-family: var(--mono); min-height: 16px; }
+#start .card { text-align: center; padding: 32px 42px 28px; max-width: 600px; width: 100%; }
+#start h1 { margin: 0; font-size: clamp(28px, 6vw, 46px); letter-spacing: clamp(4px, 1.5vw, 12px); font-weight: 800; color: #fff; text-shadow: 0 0 34px rgba(127,227,255,0.55); }
+#start h2 { margin: 10px 0 0; font-size: clamp(12px, 2.8vw, 15px); letter-spacing: clamp(2px, 0.8vw, 6px); color: var(--am); font-weight: 500; }
+#start p { margin: 18px 0 0; font-size: 13px; line-height: 1.85; color: #a9c4d6; }
+#start .keys { margin-top: 14px; font-size: 12px; color: var(--dim); letter-spacing: 0.8px; }
+#start button { margin-top: 22px; font-size: 16px; letter-spacing: 5px; padding: 11px 36px; }
+#loading { margin-top: 16px; font-size: 12px; color: var(--cy); letter-spacing: 1.5px; font-family: var(--mono); min-height: 16px; }
 #err { position: fixed; left: 16px; bottom: 16px; right: 16px; color: #ffb4a8; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; z-index: 30; }
 
-@media (max-width: 1100px) { #rightcol { width: 300px; } #map { height: 140px; } #log { height: 90px; } }
-@media (max-width: 820px) { #telemetry, #rightcol, #timeline, #phasebox { display: none; } #brand { min-width: 0; } #clock { font-size: 22px; } }
+/* 平板/中等屏微调 */
+@media (max-width: 1120px) and (min-width: 861px) {
+  #rightcol { width: 300px; }
+  #map { height: 142px; }
+  #log { height: 96px; }
+  #timeline .step span { font-size: 9px; }
+}
+
+/* 手机竖屏 & 手机横屏完整兼容 */
+@media (max-width: 860px), (max-height: 520px) and (max-width: 960px) {
+  #top-stack {
+    top: max(8px, env(safe-area-inset-top));
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    gap: 5px;
+  }
+  #topbar { gap: 6px; align-items: stretch; }
+  #brand { min-width: 0; padding: 6px 10px; flex: 1 1 0; display: flex; align-items: center; }
+  #brand .t { font-size: 13.5px; letter-spacing: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #brand .s, #brand .bar { display: none; }
+  #clockbox { padding: 5px 10px; margin: 0; flex: 0 0 auto; }
+  #clockbox .l { display: none; }
+  #clock { font-size: 16px; letter-spacing: 1px; }
+  #phasebox { min-width: 0; padding: 6px 10px; flex: 1 1 0; }
+  #phasebox .l, #phase-en { display: none; }
+  #phase { font-size: 12.5px; letter-spacing: 0.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  #timeline { display: none; }
+  #tl-mobile { display: flex; }
+  #mini-tele { display: flex; }
+
+  /* 移动端底部控制坞 */
+  #controls {
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    bottom: max(8px, env(safe-area-inset-bottom));
+    transform: none; max-width: none; width: auto;
+    flex-direction: column; gap: 6px; padding: 7px 8px;
+    align-items: stretch;
+  }
+  #controls .cam-grp {
+    width: 100%; overflow-x: auto; flex-wrap: nowrap; justify-content: flex-start;
+    border-right: 0; padding: 0 0 6px; border-bottom: 1px solid rgba(127,227,255,0.14);
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  }
+  #controls .cam-grp::-webkit-scrollbar { display: none; }
+  #controls .gl { display: none; }
+  #controls .act-row {
+    display: flex; width: 100%; align-items: center; justify-content: space-between;
+    gap: 4px; overflow-x: auto; scrollbar-width: none;
+  }
+  #controls .act-row::-webkit-scrollbar { display: none; }
+  #controls .speed-grp { display: none; }
+  #controls .act-grp, #controls .util-grp { border-right: 0; padding: 0; gap: 3px; flex-wrap: nowrap; }
+  #btn-data, #btn-speed-cycle { display: inline-flex; align-items: center; justify-content: center; }
+  button.b { padding: 5px 6px; font-size: 11px; flex: none; }
+
+  /* 移动端可展开数据抽屉（遥测 / 轨迹 / 日志共用一套 DOM） */
+  #panels-wrap {
+    display: none; position: fixed;
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    bottom: calc(96px + env(safe-area-inset-bottom));
+    max-height: 48vh; z-index: 15;
+    flex-direction: column; padding: 10px 12px;
+    background: rgba(5, 11, 22, 0.92); border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 -8px 34px rgba(0,0,0,0.65); pointer-events: auto;
+  }
+  #panels-wrap.open { display: flex; }
+  #drawer-tabs {
+    display: flex; gap: 6px; align-items: center; margin-bottom: 8px; flex: none;
+    border-bottom: 1px solid rgba(127,227,255,0.14); padding-bottom: 7px;
+  }
+  #drawer-tabs .spacer { flex: 1; }
+  #telemetry, #rightcol {
+    position: static; width: auto; height: auto; padding: 0;
+    background: transparent; border: 0; box-shadow: none;
+    overflow-y: auto; display: none;
+  }
+  #panels-wrap[data-tab="tele"] #telemetry { display: block; }
+  #panels-wrap[data-tab="map"] #rightcol { display: flex; }
+  #panels-wrap[data-tab="map"] #mapbox { display: block; padding: 0; background: transparent; border: 0; box-shadow: none; }
+  #panels-wrap[data-tab="map"] #logbox { display: none; }
+  #panels-wrap[data-tab="log"] #rightcol { display: flex; }
+  #panels-wrap[data-tab="log"] #mapbox { display: none; }
+  #panels-wrap[data-tab="log"] #logbox { display: block; padding: 0; background: transparent; border: 0; box-shadow: none; }
+  #map { height: 156px; }
+  #log { height: 160px; }
+
+  #banner { top: 23%; }
+  #start .card { padding: 24px 20px 22px; }
+  #start p { font-size: 12.5px; margin-top: 12px; line-height: 1.7; }
+}
+
+/* 手机横屏进一步压缩顶部和底栏，留出中心 3D 视窗 */
+@media (max-height: 520px) and (max-width: 960px) {
+  #banner { top: 32%; }
+  #mini-tele { display: none; }
+  #tl-mobile { padding: 4px 8px; gap: 3px; }
+  #tl-mob-head { font-size: 10px; }
+  #controls { gap: 4px; padding: 5px 8px; }
+  #controls .cam-grp { padding-bottom: 4px; }
+  button.b { padding: 4px 7px; font-size: 11px; }
+  #panels-wrap { bottom: calc(74px + env(safe-area-inset-bottom)); max-height: 58vh; }
+}
 </style>
 </head>
 <body>
@@ -149,49 +314,74 @@ button.b.pri:hover { background: rgba(255,196,107,0.35); }
     </div>
     <div id="locks"></div>
   </div>
-  <div id="topbar">
-    <div id="brand" class="panel"><div class="t">神舟二十四号</div><div class="s">天宫空间站 · 载人交会对接任务</div><div class="bar"></div></div>
-    <div id="clockbox" class="panel"><div class="l">任务时间</div><div id="clock">T-00:00:30</div></div>
-    <div id="phasebox" class="panel"><div class="l">当前阶段</div><div id="phase">发射准备</div><div id="phase-en">PRE-LAUNCH</div></div>
-  </div>
-  <div id="timeline" class="panel"><div class="track"><div class="fill" id="tl-fill"></div></div></div>
-  <div id="telemetry" class="panel">
-    <h4>遥测 TELEMETRY</h4>
-    <div class="trow"><span>高度</span><b id="t-alt">0.00</b><i>km</i></div>
-    <div class="trow"><span>速度</span><b id="t-vel">0.000</b><i>km/s</i></div>
-    <div class="trow"><span>航程</span><b id="t-dr">0.0</b><i>km</i></div>
-    <div class="trow"><span>俯仰角</span><b id="t-pitch">90.0</b><i>°</i></div>
-    <div class="trow"><span>过载</span><b id="t-g">1.00</b><i>G</i></div>
-    <div id="gbar"><div id="gbar-fill"></div></div>
-    <div class="trow"><span>远地点</span><b id="t-apo">--</b><i>km</i></div>
-    <div class="trow"><span>近地点</span><b id="t-per">--</b><i>km</i></div>
-    <div class="trow"><span>轨道倾角</span><b id="t-inc">41.47</b><i>°</i></div>
-    <div class="trow hi"><span>相对空间站</span><b id="t-rel">--</b><i id="t-rel-u">km</i></div>
-    <div class="trow hi"><span>相对速度</span><b id="t-rate">--</b><i>m/s</i></div>
-    <div class="trow"><span>星下点</span><b id="t-ll" style="font-size:12px">--</b><i></i></div>
-  </div>
-  <div id="rightcol">
-    <div id="mapbox" class="panel">
-      <h4>地面轨迹 GROUND TRACK</h4>
-      <canvas id="map" width="712" height="356"></canvas>
-      <div id="maplegend"><span><i style="background:#7dffb0"></i>天宫空间站</span><span><i style="background:#ffc46b"></i>神舟二十四号</span><span><i style="background:#ff6b5e"></i>酒泉发射场</span></div>
+  <div id="top-stack">
+    <div id="topbar">
+      <div id="brand" class="panel"><div class="t">神舟二十四号</div><div class="s">天宫空间站 · 载人交会对接任务</div><div class="bar"></div></div>
+      <div id="clockbox" class="panel"><div class="l">任务时间</div><div id="clock">T-00:00:30</div></div>
+      <div id="phasebox" class="panel"><div class="l">当前阶段</div><div id="phase">发射准备</div><div id="phase-en">PRE-LAUNCH</div></div>
     </div>
-    <div id="logbox" class="panel"><h4>事件 EVENT LOG</h4><div id="log"></div></div>
+    <div id="timeline" class="panel"><div class="track" id="tl-track"><div class="fill" id="tl-fill"></div></div></div>
+    <div id="tl-mobile" class="panel">
+      <div id="tl-mob-head"><span id="tl-mob-title">发射准备</span><span id="tl-mob-count">1 / 20</span></div>
+      <div id="tl-mob-track"><div id="tl-mob-rail"><div id="tl-mob-fill"></div><div id="tl-mob-ticks"></div><div id="tl-mob-thumb"></div></div></div>
+    </div>
+    <div id="mini-tele" class="panel">
+      <div class="mt-item"><span>高度</span><b id="mt-alt">0.0</b><i>km</i></div>
+      <div class="mt-item"><span>速度</span><b id="mt-vel">0.00</b><i>km/s</i></div>
+      <div class="mt-item"><span id="mt-k3">过载</span><b id="mt-v3">1.00</b><i id="mt-u3">G</i></div>
+    </div>
   </div>
+
+  <div id="panels-wrap" data-tab="tele">
+    <div id="drawer-tabs">
+      <button class="b on" data-tab="tele">遥测数据</button>
+      <button class="b" data-tab="map">地面轨迹</button>
+      <button class="b" data-tab="log">事件日志</button>
+      <span class="spacer"></span>
+      <button class="b" id="drawer-close">✕</button>
+    </div>
+    <div id="telemetry" class="panel">
+      <h4>遥测 TELEMETRY</h4>
+      <div class="trow"><span>高度</span><b id="t-alt">0.00</b><i>km</i></div>
+      <div class="trow"><span>速度</span><b id="t-vel">0.000</b><i>km/s</i></div>
+      <div class="trow"><span>航程</span><b id="t-dr">0.0</b><i>km</i></div>
+      <div class="trow"><span>俯仰角</span><b id="t-pitch">90.0</b><i>°</i></div>
+      <div class="trow"><span>过载</span><b id="t-g">1.00</b><i>G</i></div>
+      <div id="gbar"><div id="gbar-fill"></div></div>
+      <div class="trow"><span>远地点</span><b id="t-apo">--</b><i>km</i></div>
+      <div class="trow"><span>近地点</span><b id="t-per">--</b><i>km</i></div>
+      <div class="trow"><span>轨道倾角</span><b id="t-inc">41.47</b><i>°</i></div>
+      <div class="trow hi"><span>相对空间站</span><b id="t-rel">--</b><i id="t-rel-u">km</i></div>
+      <div class="trow hi"><span>相对速度</span><b id="t-rate">--</b><i>m/s</i></div>
+      <div class="trow"><span>星下点</span><b id="t-ll" style="font-size:12px">--</b><i></i></div>
+    </div>
+    <div id="rightcol">
+      <div id="mapbox" class="panel">
+        <h4>地面轨迹 GROUND TRACK</h4>
+        <canvas id="map" width="712" height="356"></canvas>
+        <div id="maplegend"><span><i style="background:#7dffb0"></i>天宫空间站</span><span><i style="background:#ffc46b"></i>神舟二十四号</span><span><i style="background:#ff6b5e"></i>酒泉发射场</span></div>
+      </div>
+      <div id="logbox" class="panel"><h4>事件 EVENT LOG</h4><div id="log"></div></div>
+    </div>
+  </div>
+
   <div id="banner"><div class="bt" id="banner-t"></div><div class="bl"></div><div class="bs" id="banner-s"></div></div>
   <div id="controls" class="panel">
-    <div class="grp"><button class="b pri" id="btn-play">▶ 开始</button><button class="b" id="btn-next">⏭ 下一阶段</button><button class="b" id="btn-reset">↺ 重播</button></div>
-    <div class="grp"><span class="gl">速度</span><button class="b" data-speed="1">1×</button><button class="b" data-speed="4">4×</button><button class="b" data-speed="20">20×</button><button class="b on" data-speed="auto">自动</button></div>
-    <div class="grp"><span class="gl">机位</span><button class="b on" data-cam="auto">自动导播</button><button class="b" data-cam="chase">跟随</button><button class="b" data-cam="pad">地面</button><button class="b" data-cam="onboard">箭载</button><button class="b" data-cam="station">空间站</button><button class="b" data-cam="approach">逼近</button><button class="b" data-cam="dock">对接</button><button class="b" data-cam="overview">全景</button></div>
-    <div class="grp"><button class="b" id="btn-sound">🔊 声音</button><button class="b" id="btn-hud">隐藏 HUD</button></div>
+    <div class="grp cam-grp"><span class="gl">机位</span><button class="b on" data-cam="auto">自动导播</button><button class="b" data-cam="chase">跟随</button><button class="b" data-cam="pad">地面</button><button class="b" data-cam="onboard">箭载</button><button class="b" data-cam="station">空间站</button><button class="b" data-cam="approach">逼近</button><button class="b" data-cam="dock">对接</button><button class="b" data-cam="overview">全景</button></div>
+    <div class="act-row">
+      <div class="grp act-grp"><button class="b pri" id="btn-play">▶ 开始</button><button class="b" id="btn-next">⏭ 下一阶段</button><button class="b" id="btn-reset">↺ 重播</button></div>
+      <div class="grp speed-grp"><span class="gl">速度</span><button class="b" data-speed="1">1×</button><button class="b" data-speed="4">4×</button><button class="b" data-speed="20">20×</button><button class="b on" data-speed="auto">自动</button></div>
+      <div class="grp util-grp"><button class="b" id="btn-speed-cycle">⚡ 自动</button><button class="b" id="btn-data">📊 数据</button><button class="b" id="btn-sound">🔊 声音</button><button class="b" id="btn-hud">隐藏 HUD</button></div>
+    </div>
   </div>
 </div>
+<button class="b panel" id="hud-restore">👁 显示 HUD</button>
 <div id="start">
   <div class="card panel">
     <h1>神舟二十四号</h1>
     <h2>天宫空间站 · 载人交会对接任务</h2>
     <p>从酒泉卫星发射中心点火起飞，历经逃逸塔分离、助推器分离、整流罩分离、船箭分离、轨道抬升与相位追赶，最终在 200 米停泊点完成交会并对接天宫空间站径向端口。</p>
-    <div class="keys">拖拽旋转视角 · 滚轮缩放 · 空格暂停 · 1–7 切换机位 · H 隐藏界面</div>
+    <div class="keys" id="start-hint">拖拽旋转视角 · 滚轮缩放 · 双击复位 · 空格暂停 · 1–8 切换机位 · H 隐藏界面</div>
     <button class="b pri" id="btn-start" disabled>加载中…</button>
     <div id="loading"></div>
   </div>

@@ -20,8 +20,8 @@ export const BUILDINGS = [
   { name: '气象站', x: -260, z: 320, w: 24, d: 18, h: 9, mat: 'building' },
 ];
 
-function buildTerrain(baseColor) {
-  const rings = 150, segs = 128, a0 = 4, growth = 1.07;
+function buildTerrain() {
+  const rings = 84, segs = 72, a0 = 4, growth = 1.128;
   const R = R_E * 1000 + GROUND_Y;
   const n = rings * segs + 1;
   const pos = new Float32Array(n * 3), uv = new Float32Array(n * 2), col = new Float32Array(n * 4);
@@ -76,22 +76,38 @@ export function createLaunchSite(mat, baseColor = [176, 150, 112]) {
     vertexColors: true, transparent: true,
   });
   // 场区地表图只覆盖 ±SPAN/2：超出后 UV 被 ClampToEdge 拉伸成放射状条纹，
-  // 这里在着色器里把贴图颜色平滑过渡到基础沙色（远处只剩顶点色的大尺度起伏）
+  // 注入 GPU 高频戈壁沙砾与风蚀波纹，并平滑过渡到基础沙色，远处自然衔接地球地平线
   const baseCol = new THREE.Color().setRGB(baseColor[0] / 255, baseColor[1] / 255, baseColor[2] / 255, THREE.SRGBColorSpace);
   terrainMat.onBeforeCompile = (sh) => {
     sh.uniforms.uBaseCol = { value: baseCol };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vTerrainPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTerrainPos = position;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uBaseCol;')
+      .replace('#include <common>', /* glsl */ `
+        #include <common>
+        uniform vec3 uBaseCol;
+        varying vec3 vTerrainPos;
+        float tHash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        float tNoise(vec2 p){
+          vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(tHash(i), tHash(i + vec2(1.0, 0.0)), f.x), mix(tHash(i + vec2(0.0, 1.0)), tHash(i + vec2(1.0, 1.0)), f.x), f.y);
+        }`)
       .replace('#include <map_fragment>', /* glsl */ `
         #ifdef USE_MAP
           vec2 sq = abs(vMapUv - 0.5) * 2.0;
           float inside = 1.0 - smoothstep(0.88, 1.0, max(sq.x, sq.y));
           vec4 sampledDiffuseColor = texture2D(map, vMapUv);
           sampledDiffuseColor.rgb = mix(uBaseCol, sampledDiffuseColor.rgb, inside);
+          float dCam = length(vTerrainPos.xz);
+          float nearK = 1.0 - smoothstep(140.0, 2800.0, dCam);
+          float grit = tNoise(vTerrainPos.xz * 0.42) * 0.65 + tNoise(vTerrainPos.xz * 1.9) * 0.35 - 0.5;
+          float ripple = sin(vTerrainPos.x * 0.38 + vTerrainPos.z * 0.14 + grit * 2.2) * 0.5;
+          sampledDiffuseColor.rgb *= 1.0 + (grit * 0.11 + ripple * 0.03) * nearK;
           diffuseColor *= sampledDiffuseColor;
         #endif`);
   };
-  const terrain = mesh(buildTerrain(baseColor), terrainMat, { cast: false, receive: true });
+  const terrain = mesh(buildTerrain(), terrainMat, { cast: false, receive: true });
   terrain.renderOrder = -5;
   g.add(terrain);
 
@@ -170,6 +186,15 @@ export function createLaunchSite(mat, baseColor = [176, 150, 112]) {
     g.add(mesh(merge(white), mat.white));
   }
 
+  // ---------- 航空障碍警示灯 ----------
+  const beaconMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(6.5, 0.55, 0.35) });
+  {
+    const beacons = [];
+    for (const [x, z] of [[78, 66], [-78, 66], [78, -66], [-78, -66]]) beacons.push(sphere(0.42, x, 74 + 9 + GROUND_Y + 0.15, z, 10));
+    beacons.push(sphere(0.45, -18, 75.3, 0, 10), sphere(0.38, -2, 74.35, 0, 10));
+    g.add(mesh(merge(beacons), beaconMat, { cast: false, receive: false }));
+  }
+
   // ---------- 厂房与设施 ----------
   {
     const byMat = {};
@@ -198,5 +223,9 @@ export function createLaunchSite(mat, baseColor = [176, 150, 112]) {
     terrain,
     setArms(f) { for (const a of arms) a.rotation.y = -f * 1.45; },
     setTerrainOpacity(o) { terrainMat.opacity = o; },
+    update(time) {
+      const pulse = 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(time * 2.6), 2.5);
+      beaconMat.color.setRGB(6.5 * pulse, 0.55 * pulse, 0.35 * pulse);
+    },
   };
 }

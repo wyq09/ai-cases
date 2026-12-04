@@ -49,7 +49,8 @@ export function llUnit(lat, lon) {
   return [c * Math.cos(lon), Math.sin(lat), -c * Math.sin(lon)];
 }
 export function unitToLL(v) {
-  return { lat: Math.asin(clamp(v[1], -1, 1)), lon: Math.atan2(-v[2], v[0]) };
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return { lat: Math.asin(clamp(v[1] / l, -1, 1)), lon: Math.atan2(-v[2], v[0]) };
 }
 export function rotY(v, a) {
   const c = Math.cos(a), s = Math.sin(a);

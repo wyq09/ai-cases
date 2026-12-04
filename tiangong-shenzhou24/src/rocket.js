@@ -91,8 +91,8 @@ export function createRocket(mat) {
     const skin = rocketStageTexture({
       C: Math.PI * R_FAIRING, L: 7.2, seed: 13 + sgn,
       marks: sgn > 0
-        ? [{ type: 'flag', u: 0.5, v: 0.62, w: 1.7 }, { type: 'text', text: '中国航天', u: 0.5, v: 0.26, h: 0.85, color: '#1b4f9c' }]
-        : [{ type: 'text', text: '中国载人航天', u: 0.5, v: 0.42, h: 0.72, color: '#1b4f9c', spacing: 1.12 }],
+        ? [{ type: 'flag', u: 0.5, v: 0.74, w: 1.5 }, { type: 'text', text: '中国航天', u: 0.5, v: 0.30, h: 0.68, color: '#1b4f9c' }]
+        : [{ type: 'text', text: '中国载人航天', u: 0.5, v: 0.48, h: 0.68, color: '#1b4f9c', spacing: 1.12 }],
     });
     const m1 = new THREE.MeshStandardMaterial({ map: skin, roughness: 0.5, metalness: 0.08, side: THREE.DoubleSide });
     const m2 = new THREE.MeshStandardMaterial({ color: 0xf0f0ec, roughness: 0.5, metalness: 0.08, side: THREE.DoubleSide });

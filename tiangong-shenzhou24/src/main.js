@@ -6,11 +6,11 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
-  createMission, R_E, SITE, STATION_ALT, PORT_BODY, STACK_OFFSET, CHASER_HD,
-  T_IGNITION, T_LIFTOFF, T_PITCH, T_TOWER, T_BOOSTER, T_CORE, T_FAIRING, T_MECO, T_SEP, T_SOLAR0, T_SOLAR1,
-  llUnit, rotY, earthAngle,
+  createMission, R_E, SITE, STACK_OFFSET,
+  T_IGNITION, T_LIFTOFF, T_BOOSTER, T_CORE, T_MECO, T_SEP,
+  llUnit, rotY,
 } from './mission.js';
-import { clamp, smoothstep, smootherstep, DEG, quat as qm, v3 } from './util.js';
+import { clamp, smoothstep, smootherstep, quat as qm, v3 } from './util.js';
 import { createMaterials } from './mats.js';
 import { createRocket } from './rocket.js';
 import { createShenzhou } from './shenzhou.js';
@@ -29,7 +29,7 @@ const setLoading = (s) => { const el = $('loading'); if (el) el.textContent = s;
 const fail = (e) => { $('err').textContent = '初始化失败：' + (e && e.stack ? e.stack : e); console.error(e); };
 
 const GRADE = {
-  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uVig: { value: 0.45 }, uCA: { value: 0.012 } },
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uVig: { value: 0.42 }, uCA: { value: 0.003 } },
   vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse; uniform float uTime, uVig, uCA; varying vec2 vUv;
@@ -38,16 +38,27 @@ const GRADE = {
       float r2 = dot(c, c);
       vec2 off = c * r2 * uCA;
       vec3 col = vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);
-      col *= 1.0 - uVig * smoothstep(0.12, 0.9, r2 * 1.9);
+      col *= 1.0 - uVig * smoothstep(0.14, 0.92, r2 * 1.9);
       float n = fract(sin(dot(gl_FragCoord.xy + mod(uTime, 7.0) * 61.7, vec2(12.9898, 78.233))) * 43758.5453);
-      col += (n - 0.5) * 0.018;
+      col += (n - 0.5) * 0.010;
       gl_FragColor = vec4(col, 1.0);
     }`,
 };
 
-function loadImage(src) {
-  return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('image load failed')); im.src = src; });
+async function loadImage(src) {
+  const im = new Image();
+  im.decoding = 'async';
+  im.src = src;
+  if (typeof im.decode === 'function') {
+    await im.decode();
+    return im;
+  }
+  return new Promise((res, rej) => {
+    im.onload = () => res(im);
+    im.onerror = () => rej(new Error('image load failed'));
+  });
 }
+
 function downscale(img, max) {
   const k = max / img.width;
   const c = document.createElement('canvas');
@@ -57,11 +68,21 @@ function downscale(img, max) {
 }
 
 async function boot() {
+  const tBoot0 = performance.now();
+  const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || window.innerWidth <= 860;
+  const calcBasePR = (w, h) => {
+    const dpr = window.devicePixelRatio || 1;
+    let pr = Math.min(dpr, isMobile ? 1.35 : 1.5);
+    if (isMobile && w > 0 && h > 0) pr = Math.min(pr, Math.sqrt(1.35e6 / (w * h)));
+    return clamp(pr, 0.75, 1.5);
+  };
+
   setLoading('初始化渲染器…');
   const canvas = $('gl');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
-  const pr = Math.min(window.devicePixelRatio || 1, 1.5);
-  renderer.setPixelRatio(pr);
+  let basePR = calcBasePR(window.innerWidth, window.innerHeight);
+  let dynScale = 1.0;
+  renderer.setPixelRatio(basePR);
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
@@ -69,11 +90,12 @@ async function boot() {
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.info.autoReset = false;
 
-  // ---------- 贴图资源 ----------
+  // ---------- 贴图资源（离主线程异步解码） ----------
   setLoading('加载地球影像…');
+  const tDec0 = performance.now();
   const A = window.__ASSETS || {};
   const maxTex = renderer.capabilities.maxTextureSize;
-  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const maxAniso = Math.min(isMobile ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
   const mkTex = (img, srgb) => {
     let src = img;
     if (img.width > Math.min(maxTex, 8192)) src = downscale(img, Math.min(maxTex, 8192));
@@ -92,17 +114,18 @@ async function boot() {
   const specTex = specImg ? mkTex(specImg, false) : null;
   const cloudTex = cloudImg ? mkTex(cloudImg, true) : (dayImg ? null : mkTex(proceduralCloudTexture(), true));
   const cloudAlpha = cloudImg ? 1 : 0;
+  const tDec1 = performance.now();
 
   // 发射场地表底色：取昼面影像在酒泉附近的平均色，保证与远景地球无缝衔接
   let siteBase = [176, 150, 112];
   {
     const im = dayTex.image;
-    const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+    const c = document.createElement('canvas'); c.width = 32; c.height = 32;
     const g = c.getContext('2d', { willReadFrequently: true });
     const u = SITE.lon / (2 * Math.PI) + 0.5, v = SITE.lat / Math.PI + 0.5;
-    const sx = Math.max(0, u * im.width - 20), sy = Math.max(0, (1 - v) * im.height - 20);
-    g.drawImage(im, sx, sy, 40, 40, 0, 0, 64, 64);
-    const d = g.getImageData(0, 0, 64, 64).data;
+    const sx = Math.max(0, u * im.width - 14), sy = Math.max(0, (1 - v) * im.height - 14);
+    g.drawImage(im, sx, sy, 28, 28, 0, 0, 32, 32);
+    const d = g.getImageData(0, 0, 32, 32).data;
     let r = 0, gg = 0, b = 0;
     for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; }
     const n = d.length / 4;
@@ -114,22 +137,30 @@ async function boot() {
   setLoading('解算轨道与交会轨迹…');
   const mission = createMission();
   const T = mission.times;
+  const tMis1 = performance.now();
 
   // ---------- 远景 ----------
-  const earth = createEarthSystem({ day: dayTex, night: nightTex, clouds: cloudTex, spec: specTex, cloudAlpha, bakedClouds: !cloudTex && !!dayImg });
-  const farCam = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.02, 4e6);
+  const earth = createEarthSystem({
+    day: dayTex, night: nightTex, clouds: cloudTex, spec: specTex,
+    cloudAlpha, bakedClouds: !cloudTex && !!dayImg,
+    capRings: isMobile ? 76 : 104,
+    capSegs: isMobile ? 192 : 256,
+    starCount: isMobile ? 3200 : 5000,
+  });
+  const farCam = new THREE.PerspectiveCamera(45, window.innerWidth / Math.max(1, window.innerHeight), 0.02, 4e6);
   const toV3 = (p) => new THREE.Vector3(p[0], p[1], p[2]);
-  const stationLine = earth.setOrbitLine('station', mission.orbitPath('station').map(toV3), 0x4dff9a, 0.35);
-  const chaserLine = earth.setOrbitLine('chaser', mission.orbitPath('chaser').map(toV3), 0xffb347, 0.5);
+  const stationLine = earth.setOrbitLine('station', mission.orbitPath('station').map(toV3), 0x4dff9a, 0.32);
+  const chaserLine = earth.setOrbitLine('chaser', mission.orbitPath('chaser').map(toV3), 0xffb347, 0.45);
 
   // ---------- 近景 ----------
   setLoading('构建航天器模型…');
   const near = new THREE.Scene();
-  const nearCam = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.3, 6e6);
+  const nearCam = new THREE.PerspectiveCamera(45, window.innerWidth / Math.max(1, window.innerHeight), 0.3, 6e6);
   const mat = createMaterials();
   const sunLight = new THREE.DirectionalLight(0xfff3e2, 3.4);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  const smSize = isMobile ? 1024 : 1536;
+  sunLight.shadow.mapSize.set(smSize, smSize);
   sunLight.shadow.bias = -0.0005;
   sunLight.shadow.normalBias = 0.04;
   near.add(sunLight, sunLight.target);
@@ -144,7 +175,7 @@ async function boot() {
   {
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envScene = new THREE.Scene();
-    envScene.add(new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.ShaderMaterial({
+    envScene.add(new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), new THREE.ShaderMaterial({
       side: THREE.BackSide,
       vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader: 'varying vec3 vDir; void main(){ float d = normalize(vDir).y; vec3 earthc = mix(vec3(0.62,0.78,1.0), vec3(0.10,0.22,0.46), smoothstep(-0.1,-0.9,d)); vec3 col = mix(vec3(0.012,0.014,0.022), earthc, smoothstep(0.08,-0.22,d)); gl_FragColor = vec4(col,1.0); }',
@@ -168,30 +199,33 @@ async function boot() {
     plumeGroup.add(pl.mesh);
     return pl;
   });
-  const plumeStage2 = createPlume({ length: 30, r0: 0.95, r1: 6.5, colA: [0.45, 0.6, 1.0], colB: [1.0, 1.0, 1.0], intensity: 1.5 });
+  const plumeStage2 = createPlume({ length: 30, r0: 0.95, r1: 4.8, colA: [0.45, 0.62, 1.0], colB: [1.0, 1.0, 1.0], intensity: 1.5 });
   plumeStage2.mesh.position.set(...rocket.nozzles.stage2);
   plumeGroup.add(plumeStage2.mesh);
   const shenzhou = createShenzhou(mat);
   root.add(shenzhou.group);
-  const plumeSZ = createPlume({ length: 6, r0: 0.85, r1: 2.2, colA: [0.5, 0.65, 1.0], colB: [1.0, 1.0, 1.0], intensity: 1.6 });
+  const plumeSZ = createPlume({ length: 6, r0: 0.85, r1: 2.0, colA: [0.5, 0.65, 1.0], colB: [1.0, 1.0, 1.0], intensity: 1.6 });
   shenzhou.group.add(plumeSZ.mesh);
   const station = createStation(mat);
   root.add(station.group);
   const site = createLaunchSite(mat, siteBase);
   root.add(site.group);
-  const particles = new Particles(5000);
+  const particles = new Particles(isMobile ? 1400 : 3000);
   site.group.add(particles.mesh);
   const allPlumes = [plumeCore, ...plumeBoosters, plumeStage2, plumeSZ];
   const siteUp = new THREE.Vector3(), groundP = new THREE.Vector3();
 
-  // ---------- 合成器 ----------
-  const rt = new THREE.WebGLRenderTarget(window.innerWidth * pr, window.innerHeight * pr, { type: THREE.HalfFloatType, samples: 4 });
+  // ---------- 合成器（半分辨率 Bloom 兼顾璀璨辉光与 3x 提速） ----------
+  const w0 = window.innerWidth, h0 = window.innerHeight;
+  const maxSamples = renderer.capabilities.maxSamples || 0;
+  const samples = Math.min(isMobile ? 2 : 4, maxSamples);
+  const rt = new THREE.WebGLRenderTarget(Math.round(w0 * basePR), Math.round(h0 * basePR), { type: THREE.HalfFloatType, samples });
   const composer = new EffectComposer(renderer, rt);
   const passFar = new RenderPass(earth.scene, farCam);
   const passNear = new RenderPass(near, nearCam);
   passNear.clear = false;
   passNear.clearDepth = true;
-  const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.45, 0.4, 1.0);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(Math.max(1, Math.floor(w0 / 2)), Math.max(1, Math.floor(h0 / 2))), 0.40, 0.46, 1.05);
   const grade = new ShaderPass(GRADE);
   composer.addPass(passFar);
   composer.addPass(passNear);
@@ -199,13 +233,26 @@ async function boot() {
   composer.addPass(new OutputPass());
   composer.addPass(grade);
   const flare = createLensFlare();
+  const tScene1 = performance.now();
 
   // ---------- HUD / 机位 / 声音 ----------
-  const hud = createHud(mission, mapImage);
   const director = createDirector(mission);
   const audio = createAudio();
+  const sim = { t: -30, playing: false, speedMode: 'auto', speed: 1, started: false, time: 0, shake: 0, sepPulse: 0, noDynScale: false };
 
-  const sim = { t: -30, playing: false, speedMode: 'auto', speed: 1, started: false, time: 0, shake: 0 };
+  const seekTo = (t) => {
+    sim.t = clamp(t, -30, T.tEnd);
+    sim.speed = sim.speedMode === 'auto' ? autoSpeed(sim.t) : Number(sim.speedMode);
+    particles.clear();
+    director.snap();
+    hud?.hideBanner();
+  };
+  const hud = createHud(mission, mapImage, {
+    onSeek: (t) => {
+      seekTo(t);
+    },
+  });
+
   const F = {
     st: null,
     rocketPos: new THREE.Vector3(), rocketQuat: new THREE.Quaternion(), chaserQuat: new THREE.Quaternion(),
@@ -220,10 +267,10 @@ async function boot() {
     const east = [-sl, 0, -cl], up = siteEcef, south = [s * cl, -c, -s * sl];
     return qm.fromBasis(east, up, south);
   })();
-  const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3(), tmpV3 = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), tmpQ2 = new THREE.Quaternion();
+  const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3(), tmpV3 = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
   const qY = new THREE.Quaternion(), Yaxis = new THREE.Vector3(0, 1, 0);
   const chaserKm = new THREE.Vector3();
-  let acc1 = 0, acc2 = 0, acc3 = 0, lastPhase = -1, camKm = new THREE.Vector3(), nozzleNear = new THREE.Vector3();
+  let acc1 = 0, acc2 = 0, acc3 = 0, acc4 = 0, lastPhase = -1, camKm = new THREE.Vector3(), nozzleNear = new THREE.Vector3();
   const acc = { get a1() { return acc1; }, get a2() { return acc2; }, get a3() { return acc3; } };
 
   function autoSpeed(t) {
@@ -258,7 +305,7 @@ async function boot() {
     F.rocketQuat.copy(F.chaserQuat);
     const P = st.chaser.pos;
     chaserKm.set(P[0], P[1], P[2]);
-    // 火箭部件：连接时跟随箭体，分离后按弹道积分结果摆放
+    // 火箭部件
     const deb = mission.debrisAt(st.t);
     for (const d of deb) {
       const part = rocket.parts[d.id];
@@ -284,20 +331,30 @@ async function boot() {
     const th = st.thrust;
     plumeGroup.position.copy(F.rocketPos);
     plumeGroup.quaternion.copy(F.rocketQuat);
-    // 地面平面（发射场局部 y = -3 m），尾焰在此之下被裁掉
     siteUp.set(0, 1, 0).applyQuaternion(F.siteQuat);
     groundP.copy(F.sitePos).addScaledVector(siteUp, -3);
     for (const pl of allPlumes) pl.setGround(groundP, siteUp);
     plumeCore.set(st.t >= T_LIFTOFF && st.t < T_CORE ? th : 0, expand, tt);
     for (const b of plumeBoosters) b.set(st.t >= T_LIFTOFF && st.t < T_BOOSTER ? th : 0, expand, tt + 3.1);
     plumeStage2.set(st.t >= T_CORE && st.t < T_MECO ? th : 0, clamp(expand * 0.85 + 0.25, 0, 1), tt + 1.7);
-    // 飞船
+
+    // 飞船 + RCS 冷气姿控脉冲
     shenzhou.group.quaternion.copy(F.chaserQuat);
     shenzhou.setSolar(st.solar);
     shenzhou.setRing(st.ringExt);
     const burnA = st.t > T.tA - 1 && st.t < T.tA + 48 ? smoothstep(T.tA - 1, T.tA + 3, st.t) * (1 - smoothstep(T.tA + 40, T.tA + 48, st.t)) : 0;
     const burnB = st.t > T.tB - 1 && st.t < T.tB + 48 ? smoothstep(T.tB - 1, T.tB + 3, st.t) * (1 - smoothstep(T.tB + 40, T.tB + 48, st.t)) : 0;
     plumeSZ.set(Math.max(burnA, burnB), 1, tt);
+    if (st.t >= T.tB - 900 && st.t <= T.tB - 150) {
+      const p = Math.pow(Math.max(0, Math.sin(st.t * 0.45 + tt * 1.2)), 8);
+      shenzhou.setRcs(p * 0.72, 'slew', tt);
+    } else if (st.t >= T.tB + 50 && st.t < T.tContact - 40) {
+      const p = Math.pow(Math.max(0, Math.sin(st.t * 0.75 + tt * 1.6)), 10);
+      shenzhou.setRcs(p * 0.65, 'brake', tt);
+    } else {
+      shenzhou.setRcs(0, 'off', tt);
+    }
+
     // 空间站
     const sd = v3.dist(st.station.pos, P);
     station.group.visible = sd < 600;
@@ -311,6 +368,8 @@ async function boot() {
     const hk = smootherstep(T.tHatch0, T.tHatch1, st.t);
     station.setHatch(hk);
     station.setGlow(hk);
+    if (station.group.visible) station.update(tt);
+
     // 发射场
     const ea = st.earthAngle;
     const sp = rotY(v3.mul(siteEcef, R_E), ea);
@@ -324,11 +383,13 @@ async function boot() {
     site.group.quaternion.copy(F.siteQuat);
     site.setArms(smoothstep(-10, -3.5, st.t));
     site.setTerrainOpacity(1 - smoothstep(6000, 30000, siteDist));
+    if (site.group.visible) site.update(tt);
+
     // 火焰光
     nozzleNear.copy(F.rocketPos).addScaledVector(Xb, -5);
     if (st.t < T_MECO && th > 0) {
       flameLight.position.copy(nozzleNear);
-      flameLight.intensity = th * 900 * (0.85 + 0.3 * Math.random()) * (1 - 0.6 * expand);
+      flameLight.intensity = th * 900 * (0.88 + 0.24 * Math.sin(tt * 37.0)) * (1 - 0.6 * expand);
     } else if (burnA > 0 || burnB > 0) {
       flameLight.position.copy(Xb).multiplyScalar(-2);
       flameLight.intensity = Math.max(burnA, burnB) * 180;
@@ -345,49 +406,64 @@ async function boot() {
     const local = (v) => tmpV2.copy(v).sub(F.sitePos).applyQuaternion(tmpQ);
     const base = local(nozzleNear).clone();
     const rnd = Math.random;
-    if (alt < 0.5 && t < T_LIFTOFF + 26) {      acc1 += dt * 70 * th;
+    if (alt < 0.5 && t < T_LIFTOFF + 26) {
+      acc1 += dt * 70 * th;
       while (acc1 >= 1) {
         acc1 -= 1;
         const s = rnd() < 0.5 ? 1 : -1;
         particles.emit({
           x: s * (26 + rnd() * 30), y: -1.5 + rnd() * 4, z: (rnd() - 0.5) * 12,
           vx: s * (14 + rnd() * 26), vy: 1.5 + rnd() * 8, vz: (rnd() - 0.5) * 14,
-          life: 6 + rnd() * 8, s0: 8, s1: 34 + rnd() * 34, heat: 0.5, heatDecay: 0.45, alpha: 0.3, drag: 0.85, buoy: 1.3,
+          life: 6 + rnd() * 8, s0: 8, s1: 34 + rnd() * 34, heat: 0.45, heatDecay: 0.48, alpha: 0.3, drag: 0.85, buoy: 1.3,
         });
       }
     }
     if (alt < 0.4) {
-      // 发射台周围的烟尘蒸汽：贴着地面向四周翻滚
-      acc2 += dt * 36 * th;
+      // 发射台周围浓密翻滚水蒸气
+      acc2 += dt * 38 * th;
       while (acc2 >= 1) {
         acc2 -= 1;
         const a = rnd() * 6.283, sp = 6 + rnd() * 20;
         particles.emit({
           x: base.x + Math.cos(a) * (2 + rnd() * 6), y: -2.6 + rnd() * 3, z: base.z + Math.sin(a) * (2 + rnd() * 6),
           vx: Math.cos(a) * sp, vy: 1 + rnd() * 4, vz: Math.sin(a) * sp,
-          life: 7 + rnd() * 8, s0: 6, s1: 22 + rnd() * 26, heat: 0.9, heatDecay: 0.9, alpha: 0.24, drag: 0.7, buoy: 1.0,
+          life: 7 + rnd() * 8, s0: 6, s1: 22 + rnd() * 26, heat: 0.85, heatDecay: 0.95, alpha: 0.24, drag: 0.7, buoy: 1.0,
+        });
+      }
+    }
+    if (alt < 0.25 && t >= T_IGNITION && t < T_LIFTOFF + 6) {
+      // 导流槽底部的炽热火星粒子（不飘到箭身上段）
+      acc4 += dt * 46 * th;
+      while (acc4 >= 1) {
+        acc4 -= 1;
+        const s = rnd() < 0.5 ? 1 : -1;
+        particles.emit({
+          x: s * (12 + rnd() * 24), y: -2.4 + rnd() * 2.2, z: (rnd() - 0.5) * 8,
+          vx: s * (22 + rnd() * 36), vy: 2.5 + rnd() * 10, vz: (rnd() - 0.5) * 16,
+          life: 0.7 + rnd() * 1.1, s0: 0.3, s1: 0.95, heat: 1.0, heatDecay: 1.7, alpha: 0.88, drag: 0.9, buoy: -1.5,
         });
       }
     }
     if (t > T_LIFTOFF - 1.5 && t < T_LIFTOFF + 16) {
-      acc3 += dt * 90;
+      // 低温液氧结霜脱落：白色低温冷雾（heat=0），消除箭身黄点噪斑
+      acc3 += dt * 68;
       while (acc3 >= 1) {
         acc3 -= 1;
-        const h = 4 + rnd() * 44;
+        const h = 4 + rnd() * 40;
         const a = rnd() * 6.283;
-        const p = tmpV3.set(0, Math.cos(a) * 2.2, Math.sin(a) * 2.2).applyQuaternion(F.rocketQuat).add(F.rocketPos);
+        const p = tmpV3.set(0, Math.cos(a) * 2.1, Math.sin(a) * 2.1).applyQuaternion(F.rocketQuat).add(F.rocketPos);
         p.addScaledVector(F.Xb, h);
         const l = local(p);
         particles.emit({
-          x: l.x, y: l.y, z: l.z, vx: Math.cos(a) * 3 + (rnd() - 0.5) * 4, vy: -6 - rnd() * 10, vz: Math.sin(a) * 3 + (rnd() - 0.5) * 4,
-          life: 1.4 + rnd() * 2.2, s0: 0.5, s1: 1.4, heat: 1, heatDecay: 0.25, alpha: 0.95, drag: 0.3, buoy: -6,
+          x: l.x, y: l.y, z: l.z, vx: Math.cos(a) * 2 + (rnd() - 0.5) * 2.5, vy: -4 - rnd() * 6, vz: Math.sin(a) * 2 + (rnd() - 0.5) * 2.5,
+          life: 1.1 + rnd() * 1.6, s0: 0.35, s1: 1.5, heat: 0, heatDecay: 0, alpha: 0.34, drag: 0.45, buoy: -3.5,
         });
       }
     }
   }
 
   // ---------- 空间标记 ----------
-  const W = () => window.innerWidth, H = () => window.innerHeight;
+  const W = () => window.innerWidth, H = () => Math.max(1, window.innerHeight);
   function project(pKm) {
     tmpV.set(pKm[0], pKm[1], pKm[2]).project(farCam);
     if (tmpV.z > 1 || tmpV.z < -1) return null;
@@ -429,16 +505,33 @@ async function boot() {
   }
 
   // ---------- 主循环 ----------
-  let last = performance.now(), ready = false;
+  let last = performance.now(), ready = false, firstFrameDone = false;
+  let fpsAcc = 0, fpsFrames = 0;
+
   function frame(now) {
     requestAnimationFrame(frame);
-    // rAF 时间戳偶发回跳（首帧/标签页切回），dt 必须钳到 [0, 0.1]，
-    // 否则机位过渡、粒子累加器等会被负值污染而卡住
     const dtRaw = (now - last) / 1000;
     const dt = Math.min(Math.max(dtRaw, 0), 0.1);
     if (window.SIM) { const s = window.SIM.dtStats; s.n++; if (dt < 0) s.neg++; if (dtRaw < s.min) s.min = dtRaw; if (dtRaw > s.max) s.max = dtRaw; }
     last = now;
     if (!ready) return;
+
+    // 动态帧率保护：持续掉帧时温和降档渲染分辨率
+    if (!sim.noDynScale && firstFrameDone && dtRaw > 0 && dtRaw < 0.25) {
+      fpsAcc += dtRaw;
+      fpsFrames++;
+      if (fpsAcc >= 2.0) {
+        const avgDt = fpsAcc / fpsFrames;
+        if (avgDt > 0.042 && dynScale > 0.75) {
+          dynScale = Math.max(0.75, dynScale * 0.88);
+          renderer.setPixelRatio(basePR * dynScale);
+          onResize();
+        }
+        fpsAcc = 0;
+        fpsFrames = 0;
+      }
+    }
+
     renderer.info.reset();
     sim.time += dt;
     const target = sim.speedMode === 'auto' ? autoSpeed(sim.t) : Number(sim.speedMode);
@@ -447,32 +540,41 @@ async function boot() {
     const st = mission.stateAt(sim.t);
     const deb = place(st);
 
-    // 机位
-    const cam = director.update(dt, F);
-    if (window.SIM && window.SIM.camOverride) {
-      // 调试：强制机位（近景世界坐标）
-      const o = window.SIM.camOverride;
-      cam.pos.set(o.pos[0], o.pos[1], o.pos[2]);
-      cam.quat.set(o.quat[0], o.quat[1], o.quat[2], o.quat[3]);
-      cam.fov = o.fov || 45;
+    // 机位（传入真实屏幕纵横比，自动适配手机竖屏构图）
+    const aspect = W() / H();
+    const cam = director.update(dt, F, aspect);
+    const camOverride = window.SIM && window.SIM.camOverride;
+    if (camOverride) {
+      cam.pos.set(camOverride.pos[0], camOverride.pos[1], camOverride.pos[2]);
+      cam.quat.set(camOverride.quat[0], camOverride.quat[1], camOverride.quat[2], camOverride.quat[3]);
+      cam.fov = camOverride.fov || 45;
       cam.rig = 'debug';
     }
-    // 抖动
-    let shake = 0;
-    if (st.thrust > 0 && st.t < T_MECO) {
-      const d = cam.pos.distanceTo(nozzleNear);
-      shake = (st.thrust * 0.55) / (1 + d / 140) * (st.t < 25 ? 1.5 : 1);
+
+    // 云台级防抖：暂停或轨道太空段绝对稳态（仅播放态的近地发射台点火前8秒施加极微弱震动）
+    if (!sim.playing || camOverride) {
+      sim.shake = 0;
+      sim.sepPulse = 0;
+    } else {
+      let targetShake = 0;
+      if (cam.rig === 'pad' && st.thrust > 0 && st.t >= T_IGNITION && st.t < T_LIFTOFF + 8 && st.tele.alt < 0.35) {
+        const fadeGnd = 1 - smoothstep(0.08, 0.35, st.tele.alt);
+        targetShake = 0.024 * st.thrust * fadeGnd;
+      }
+      sim.shake += (targetShake - sim.shake) * Math.min(1, dt * 8);
+      sim.sepPulse *= Math.exp(-dt * 8);
+      const sAmp = Math.min(0.038, sim.shake + sim.sepPulse);
+      if (sAmp > 1e-5) {
+        cam.pos.x += (Math.sin(sim.time * 47.3) + Math.sin(sim.time * 81.7 + 1.3)) * 0.5 * sAmp;
+        cam.pos.y += (Math.sin(sim.time * 53.9 + 2.1) + Math.sin(sim.time * 91.1)) * 0.5 * sAmp;
+        cam.pos.z += (Math.sin(sim.time * 61.7 + 0.7) + Math.sin(sim.time * 73.3 + 4.2)) * 0.5 * sAmp;
+      }
     }
-    sim.shake += (shake - sim.shake) * Math.min(1, dt * 5);
-    const sAmp = sim.shake;
-    cam.pos.x += (Math.sin(sim.time * 47.3) + Math.sin(sim.time * 81.7 + 1.3)) * 0.5 * sAmp;
-    cam.pos.y += (Math.sin(sim.time * 53.9 + 2.1) + Math.sin(sim.time * 91.1)) * 0.5 * sAmp;
-    cam.pos.z += (Math.sin(sim.time * 61.7 + 0.7) + Math.sin(sim.time * 73.3 + 4.2)) * 0.5 * sAmp;
+
     nearCam.position.copy(cam.pos);
     nearCam.quaternion.copy(cam.quat);
     nearCam.fov = cam.fov;
     nearCam.updateProjectionMatrix();
-    // 远景场景以地心为原点：相机绝对位置 = 飞船绝对位置 + 近景相机偏移
     camKm.copy(cam.pos).multiplyScalar(0.001).add(chaserKm);
     farCam.position.copy(camKm);
     farCam.quaternion.copy(cam.quat);
@@ -499,12 +601,14 @@ async function boot() {
     hemi.intensity = 0.25 + 0.3 * dayF;
     near.environmentRotation.setFromQuaternion(tmpQ.setFromUnitVectors(Yaxis, up));
 
-    // 远景
-    earth.update(camKm, sunDir, st.earthAngle, pr);
-    // 轨道线：靠近空间站时淡出，避免近景里出现穿过画面的线条
+    // 远景（上升段非全景视角下隐藏轨道线，避免绿线劈过火箭）
+    earth.update(camKm, sunDir, st.earthAngle, basePR * dynScale);
     const lineK = smoothstep(400, 4000, F.stationPos.length());
-    stationLine.material.opacity = 0.35 * lineK;
-    chaserLine.material.opacity = (st.t >= T_SEP && st.t < T.tB ? 0.5 : 0.0) * lineK;
+    const showOrbit = st.t >= T_SEP || cam.rig === 'overview';
+    stationLine.visible = showOrbit && lineK > 0.01;
+    stationLine.material.opacity = (cam.rig === 'overview' ? 0.55 : 0.28) * lineK;
+    chaserLine.visible = st.t >= T_SEP && st.t < T.tB && lineK > 0.01;
+    chaserLine.material.opacity = 0.45 * lineK;
 
     // 粒子
     emit(dt, st);
@@ -517,7 +621,7 @@ async function boot() {
     // HUD
     const fired = hud.update(st, dt, cam.rig);
     for (const ev of fired) {
-      if (ev.tag === 'sep') { audio.thump(1); sim.shake += 0.6; }
+      if (ev.tag === 'sep') { audio.thump(1); if (sim.playing) sim.sepPulse = 0.032; }
       else if (ev.tag === 'fire') { audio.thump(1.2); audio.blip(660, 0.2); }
       else if (ev.tag === 'burn') audio.blip(520, 0.25, 0.14);
       else if (ev.tag === 'dock') audio.blip(880, 0.18);
@@ -555,6 +659,11 @@ async function boot() {
     renderer.autoClear = false;
     renderer.render(flare.scene, flare.cam);
     renderer.autoClear = true;
+
+    if (!firstFrameDone) {
+      firstFrameDone = true;
+      if (window.SIM) window.SIM.perf.firstFrameMs = Math.round((performance.now() - tBoot0) * 10) / 10;
+    }
   }
   const burnAOf = (st) => (st.t > T.tA - 1 && st.t < T.tA + 48 ? 1 : 0);
   const burnBOf = (st) => (st.t > T.tB - 1 && st.t < T.tB + 48 ? 1 : 0);
@@ -573,18 +682,31 @@ async function boot() {
   };
   $('btn-start').addEventListener('click', startMission);
   $('btn-play').addEventListener('click', () => { if (!sim.started) startMission(); else setPlay(!sim.playing); });
-  $('btn-reset').addEventListener('click', () => { sim.t = -30; particles.clear(); director.resetUser(); setPlay(true); });
+  $('btn-reset').addEventListener('click', () => { seekTo(-30); director.resetUser(); director.snap(); setPlay(true); });
   $('btn-next').addEventListener('click', () => {
     const i = mission.phases.findIndex((p) => p.t > sim.t + 0.5);
-    if (i >= 0) { sim.t = mission.phases[i].t - 0.05; particles.clear(); }
+    if (i >= 0) seekTo(mission.phases[i].t - 0.05);
     if (!sim.started) startMission();
   });
+
+  const SPEED_MODES = ['auto', '1', '4', '20'];
+  const SPEED_LABELS = { auto: '⚡ 自动', '1': '⚡ 1×', '4': '⚡ 4×', '20': '⚡ 20×' };
+  const btnSpeedCycle = $('btn-speed-cycle');
+  const setSpeedMode = (mode) => {
+    sim.speedMode = mode;
+    for (const o of document.querySelectorAll('[data-speed]')) o.classList.toggle('on', o.dataset.speed === mode);
+    if (btnSpeedCycle) btnSpeedCycle.textContent = SPEED_LABELS[mode] || '⚡ 自动';
+  };
   for (const b of document.querySelectorAll('[data-speed]')) {
-    b.addEventListener('click', () => {
-      sim.speedMode = b.dataset.speed;
-      for (const o of document.querySelectorAll('[data-speed]')) o.classList.toggle('on', o === b);
+    b.addEventListener('click', () => setSpeedMode(b.dataset.speed));
+  }
+  if (btnSpeedCycle) {
+    btnSpeedCycle.addEventListener('click', () => {
+      const i = SPEED_MODES.indexOf(String(sim.speedMode));
+      setSpeedMode(SPEED_MODES[(i + 1) % SPEED_MODES.length]);
     });
   }
+
   for (const b of document.querySelectorAll('[data-cam]')) {
     b.addEventListener('click', () => {
       director.setMode(b.dataset.cam);
@@ -592,19 +714,90 @@ async function boot() {
       for (const o of document.querySelectorAll('[data-cam]')) o.classList.toggle('on', o === b);
     });
   }
-  let soundOn = true;
-  $('btn-sound').addEventListener('click', () => { soundOn = !soundOn; audio.setMuted(!soundOn); $('btn-sound').textContent = soundOn ? '🔊 声音' : '🔇 静音'; });
-  let hudOn = true;
-  const toggleHud = () => { hudOn = !hudOn; hud.setVisible(hudOn); $('btn-hud').textContent = hudOn ? '隐藏 HUD' : '显示 HUD'; };
-  $('btn-hud').addEventListener('click', toggleHud);
 
-  let drag = null;
-  canvas.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
-  canvas.addEventListener('pointermove', (e) => { if (!drag) return; director.drag(e.clientX - drag.x, e.clientY - drag.y); drag.x = e.clientX; drag.y = e.clientY; });
-  canvas.addEventListener('pointerup', () => { drag = null; });
-  canvas.addEventListener('pointercancel', () => { drag = null; });
+  // 移动端数据抽屉
+  const panelsWrap = $('panels-wrap');
+  const btnData = $('btn-data');
+  const setDrawerOpen = (open) => {
+    panelsWrap.classList.toggle('open', open);
+    if (btnData) btnData.classList.toggle('on', open);
+    if (open && panelsWrap.dataset.tab === 'map') hud.redrawMap();
+  };
+  if (btnData) btnData.addEventListener('click', () => setDrawerOpen(!panelsWrap.classList.contains('open')));
+  $('drawer-close').addEventListener('click', () => setDrawerOpen(false));
+  for (const b of document.querySelectorAll('#drawer-tabs [data-tab]')) {
+    b.addEventListener('click', () => {
+      panelsWrap.dataset.tab = b.dataset.tab;
+      for (const o of document.querySelectorAll('#drawer-tabs [data-tab]')) o.classList.toggle('on', o === b);
+      if (b.dataset.tab === 'map') hud.redrawMap();
+    });
+  }
+
+  let soundOn = true;
+  let hudOn = true;
+  const syncResponsiveLabels = () => {
+    const narrow = window.innerWidth <= 520;
+    $('btn-next').textContent = narrow ? '⏭ 下段' : '⏭ 下一阶段';
+    $('btn-sound').textContent = soundOn ? (narrow ? '🔊' : '🔊 声音') : (narrow ? '🔇' : '🔇 静音');
+    $('btn-hud').textContent = hudOn ? (narrow ? '隐藏' : '隐藏 HUD') : (narrow ? '显示' : '显示 HUD');
+  };
+  $('btn-sound').addEventListener('click', () => { soundOn = !soundOn; audio.setMuted(!soundOn); syncResponsiveLabels(); });
+  const toggleHud = () => { hudOn = !hudOn; hud.setVisible(hudOn); syncResponsiveLabels(); };
+  $('btn-hud').addEventListener('click', toggleHud);
+  $('hud-restore').addEventListener('click', toggleHud);
+  syncResponsiveLabels();
+
+  if (isMobile || 'ontouchstart' in window) {
+    const sh = $('start-hint');
+    if (sh) sh.textContent = '单指拖拽旋转 · 双指捏合缩放 · 双击复位 · 点击进度条跳转';
+  }
+
+  // 多指触控与鼠标交互（支持单指拖拽、双指捏合缩放、双击/双轻点复位）
+  const ptrs = new Map();
+  let pinchDist = 0, lastTapTime = 0, downPos = null;
+  const twoDist = () => {
+    const it = ptrs.values();
+    const a = it.next().value, b = it.next().value;
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  };
+  canvas.addEventListener('pointerdown', (e) => {
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
+    if (ptrs.size === 1) {
+      downPos = { x: e.clientX, y: e.clientY };
+      pinchDist = 0;
+    } else if (ptrs.size === 2) {
+      pinchDist = twoDist();
+      downPos = null;
+    }
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const prev = ptrs.get(e.pointerId);
+    if (!prev) return;
+    const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+    prev.x = e.clientX; prev.y = e.clientY;
+    if (ptrs.size === 1) {
+      director.drag(dx, dy);
+    } else if (ptrs.size === 2) {
+      const d = twoDist();
+      if (pinchDist > 4) director.wheel((pinchDist - d) * 0.008);
+      pinchDist = d;
+    }
+  });
+  const endPtr = (e) => {
+    if (ptrs.size === 1 && downPos && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) < 12) {
+      const now = performance.now();
+      if (now - lastTapTime < 300) { director.resetUser(); lastTapTime = 0; }
+      else lastTapTime = now;
+    }
+    ptrs.delete(e.pointerId);
+    if (ptrs.size < 2) pinchDist = 0;
+  };
+  canvas.addEventListener('pointerup', endPtr);
+  canvas.addEventListener('pointercancel', endPtr);
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); director.wheel(e.deltaY * 0.0012); }, { passive: false });
   canvas.addEventListener('dblclick', () => director.resetUser());
+
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Space') { e.preventDefault(); if (!sim.started) startMission(); else setPlay(!sim.playing); }
     else if (e.key === 'h' || e.key === 'H') toggleHud();
@@ -612,22 +805,37 @@ async function boot() {
     else if (e.key === 'n' || e.key === 'N') $('btn-next').click();
     else if (e.key >= '1' && e.key <= '8') document.querySelectorAll('[data-cam]')[Number(e.key) - 1]?.click();
   });
+
   const onResize = () => {
-    const w = window.innerWidth, h = window.innerHeight;
+    const w = window.innerWidth, h = Math.max(1, window.innerHeight);
+    syncResponsiveLabels();
+    basePR = calcBasePR(w, h);
+    renderer.setPixelRatio(basePR * dynScale);
     renderer.setSize(w, h, false);
     composer.setSize(w, h);
-    bloom.setSize(w, h);
+    bloom.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
     nearCam.aspect = farCam.aspect = w / h;
     nearCam.updateProjectionMatrix(); farCam.updateProjectionMatrix();
   };
   window.addEventListener('resize', onResize);
 
-  // ---------- 调试接口 ----------
+  const bootMs = Math.round((performance.now() - tBoot0) * 10) / 10;
+
+  // ---------- 调试与性能接口 ----------
   window.SIM = {
     mission, sim, director, renderer, earth, near, farCam, nearCam, station, shenzhou, rocket, site, particles,
     composer, bloom, flare, grade, passFar, passNear, sunLight, earthLight, hemi, flameLight, plumes: { plumeCore, plumeBoosters, plumeStage2, plumeSZ }, acc,
-    setTime(t) { sim.t = t; particles.clear(); },
+    perf: {
+      bootMs,
+      decodeMs: Math.round((tDec1 - tDec0) * 10) / 10,
+      missionMs: Math.round((tMis1 - tDec1) * 10) / 10,
+      sceneMs: Math.round((tScene1 - tMis1) * 10) / 10,
+      firstFrameMs: 0,
+    },
+    setTime: seekTo,
     setCam(name) { document.querySelector(`[data-cam="${name}"]`)?.click(); },
+    setSpeed: setSpeedMode,
+    setDrawer: setDrawerOpen,
     dtStats: { n: 0, neg: 0, min: 0, max: 0 },
     play() { if (!sim.started) startMission(); setPlay(true); },
     pause() { setPlay(false); },
@@ -635,7 +843,7 @@ async function boot() {
     T,
   };
 
-  // 首帧
+  // 首帧准备就绪
   place(mission.stateAt(sim.t));
   hud.drawMap(mission.stateAt(sim.t));
   ready = true;
@@ -644,7 +852,7 @@ async function boot() {
   sb.disabled = false;
   sb.textContent = '开始任务';
   if (params.has('autostart')) { sim.started = true; $('start').classList.add('hide'); setPlay(true); }
-  if (params.has('t')) sim.t = Number(params.get('t'));
+  if (params.has('t')) seekTo(Number(params.get('t')));
   if (params.has('cam')) window.SIM.setCam(params.get('cam'));
   requestAnimationFrame(frame);
 }

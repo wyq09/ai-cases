@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { tubeX, latheX, box, merge, mesh, ringX, sphere } from './geo.js';
 import { moduleTexture } from './textures.js';
 import { skinMaterial } from './mats.js';
+import { createRcsJet } from './fx.js';
 import { CHASER_HD } from './mission.js';
 
 const TAU = Math.PI * 2;
@@ -111,6 +112,28 @@ export function createShenzhou(mat) {
     wings.push({ wing, h1, h2, s });
   }
 
+  // ---------- RCS 姿控与制动喷口 ----------
+  const rcsBrake = [], rcsAtt = [];
+  for (const [y, z] of [[1.27, 0], [-1.27, 0], [0, 1.27], [0, -1.27]]) {
+    const j = createRcsJet({ length: 1.8, r0: 0.035, r1: 0.36 });
+    j.mesh.position.set(2.8, y, z);
+    j.mesh.rotation.z = -Math.PI / 2; // 朝 +X 制动喷气
+    g.add(j.mesh);
+    rcsBrake.push(j);
+  }
+  for (const [rx, py, pz] of [
+    [0, 1.28, 0],
+    [Math.PI, -1.28, 0],
+    [Math.PI / 2, 0, 1.28],
+    [-Math.PI / 2, 0, -1.28],
+  ]) {
+    const j = createRcsJet({ length: 1.4, r0: 0.03, r1: 0.28 });
+    j.mesh.position.set(0.75, py, pz);
+    j.mesh.rotation.x = rx;
+    g.add(j.mesh);
+    rcsAtt.push(j);
+  }
+
   const api = {
     group: g,
     ring,
@@ -127,6 +150,22 @@ export function createShenzhou(mat) {
     },
     setRing(ext) {
       ring.position.x = CHASER_HD + ext;
+    },
+    setRcs(level, mode, time) {
+      for (let i = 0; i < rcsBrake.length; i++) {
+        const j = rcsBrake[i];
+        const p = mode === 'brake' ? level : 0;
+        j.mesh.visible = p > 0.02;
+        j.uniforms.uPower.value = p;
+        j.uniforms.uTime.value = time;
+      }
+      for (let i = 0; i < rcsAtt.length; i++) {
+        const j = rcsAtt[i];
+        const on = mode === 'slew' ? (i % 2 === 0 ? level : level * 0.4) : mode === 'brake' && i === 1 ? level * 0.55 : 0;
+        j.mesh.visible = on > 0.02;
+        j.uniforms.uPower.value = on;
+        j.uniforms.uTime.value = time;
+      }
     },
   };
   api.setSolar(0);
