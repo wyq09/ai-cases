@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#05040a" />
+  <title>24K 钛合金鹈鹕 · 钻石自行车 | AU-TI PELICAN × DIAMOND VELO</title>
+  <style>
+/*STYLE_INLINE*/
+  </style>
+</head>
+<body>
+  <div id="app">
+    <canvas id="gl-canvas" aria-label="24K钛合金鹈鹕骑钻石自行车 3D 场景"></canvas>
+
+    <div id="hud">
+      <!-- Top-left identity -->
+      <header class="brand">
+        <div class="kicker">AU-24K × TI-6AL-4V × IOR 2.417</div>
+        <h1>24K 钛金鹈鹕 · 钻骑</h1>
+        <div class="subline">严格物理联动 · 实时光谱色散 · 镜面反射渲染</div>
+      </header>
+
+      <!-- Top-right quick badge & collapse -->
+      <div class="top-actions">
+        <button id="btn-flash-burst" class="pill-btn gold-btn" title="触发炫光爆破与冲刺 (Space)">
+          <span class="dot"></span>耀斑冲刺
+        </button>
+        <button id="btn-toggle-hud" class="pill-btn" title="收起/展开控制台">控制台</button>
+      </div>
+
+      <!-- Bottom-left mechanical telemetry -->
+      <section class="telemetry" aria-label="物理联动遥测">
+        <div class="tel-item">
+          <span class="tel-label">速度</span>
+          <span class="tel-val" id="tel-speed">0.0</span>
+          <span class="tel-unit">km/h</span>
+        </div>
+        <div class="tel-divider"></div>
+        <div class="tel-item">
+          <span class="tel-label">踏频</span>
+          <span class="tel-val" id="tel-rpm">0</span>
+          <span class="tel-unit">RPM</span>
+        </div>
+        <div class="tel-divider"></div>
+        <div class="tel-item">
+          <span class="tel-label">传动比</span>
+          <span class="tel-val" id="tel-ratio">52:16</span>
+          <span class="tel-unit">3.25×</span>
+        </div>
+        <div class="tel-divider hide-mobile"></div>
+        <div class="tel-item hide-mobile">
+          <span class="tel-label">轮转角</span>
+          <span class="tel-val" id="tel-wheel">0°</span>
+          <span class="tel-unit">ZERO-SLIP</span>
+        </div>
+        <div class="tel-divider hide-mobile"></div>
+        <div class="tel-item hide-mobile">
+          <span class="tel-label">色散</span>
+          <span class="tel-val" id="tel-fire">0.044</span>
+          <span class="tel-unit">GLSL</span>
+        </div>
+      </section>
+
+      <!-- Right / Bottom sleek dock -->
+      <aside id="control-dock" class="dock">
+        <div class="dock-row">
+          <span class="dock-label">闪耀等级</span>
+          <div class="seg-group" data-group="bling">
+            <button class="seg-btn" data-val="museum">典藏</button>
+            <button class="seg-btn active" data-val="supernova">超耀</button>
+            <button class="seg-btn danger" data-val="blinding">致盲</button>
+          </div>
+        </div>
+
+        <div class="dock-row">
+          <span class="dock-label">光线主题</span>
+          <div class="seg-group" data-group="theme">
+            <button class="seg-btn active" data-val="obsidian">暗曜奢厅</button>
+            <button class="seg-btn" data-val="aurora">极光幻钻</button>
+            <button class="seg-btn" data-val="solar">炽阳熔金</button>
+          </div>
+        </div>
+
+        <div class="dock-row">
+          <span class="dock-label">骑行动作</span>
+          <div class="seg-group" data-group="mode">
+            <button class="seg-btn active" data-val="cruise">巡航</button>
+            <button class="seg-btn" data-val="sprint">摇车冲刺</button>
+            <button class="seg-btn" data-val="bunnyhop">炫技起跳</button>
+            <button class="seg-btn" data-val="slow">慢镜</button>
+          </div>
+        </div>
+
+        <div class="dock-row">
+          <span class="dock-label">镜头视角</span>
+          <div class="seg-group wrap" data-group="cam">
+            <button class="seg-btn active" data-val="hero">主景</button>
+            <button class="seg-btn" data-val="drivetrain">链条传动</button>
+            <button class="seg-btn" data-val="pelican">鹈鹕特写</button>
+            <button class="seg-btn" data-val="wheel">钻石轮毂</button>
+            <button class="seg-btn" data-val="mirror">低角倒影</button>
+            <button class="seg-btn" data-val="orbit">自动环绕</button>
+          </div>
+        </div>
+
+        <div class="dock-row slider-row">
+          <span class="dock-label">速度倍率</span>
+          <input id="speed-slider" type="range" min="0" max="2.6" step="0.02" value="1.0" />
+          <span class="slider-val" id="speed-val">1.00×</span>
+        </div>
+
+        <div class="dock-row toggles-row">
+          <button id="btn-pause" class="mini-btn">暂停</button>
+          <button id="btn-fish" class="mini-btn active">蓝宝石鱼</button>
+          <button id="btn-goggles" class="mini-btn active">偏光护目镜</button>
+          <button id="btn-audio" class="mini-btn">音效: 关</button>
+        </div>
+      </aside>
+
+      <div class="hint">拖拽旋转 · 滚轮缩放 · 空格耀斑冲刺 · H 隐藏界面</div>
+    </div>
+
+    <div id="fallback-error" class="error-overlay" hidden>
+      <h2>无法初始化 WebGL 三维渲染</h2>
+      <p id="fallback-msg"></p>
+    </div>
+  </div>
+
+  <script>
+/*SCRIPT_INLINE*/
+  </script>
+</body>
+</html>
